@@ -34,7 +34,7 @@ KEYS = {"return": "enter", "enter": "enter", "kp_enter": "enter", "tab": "tab", 
 CHAR_NAMES = {"minus": "-", "plus": "+", "equal": "=", "comma": ",", "period": ".", "slash": "/",
               "backslash": "\\", "semicolon": ";", "apostrophe": "'", "grave": "`",
               "bracketleft": "[", "bracketright": "]"}
-OWN_HOTKEYS = set("adzcqxm")  # Ctrl+Alt+these belong to Ghost
+OWN_HOTKEYS = set("azcqxm" + system.PEN_KEY.lower())  # Ctrl+Alt+these belong to Ghost
 
 
 def parse_keys(combo):

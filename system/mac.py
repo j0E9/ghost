@@ -202,7 +202,9 @@ def focus(window):
     def insist():
         # When Ghost steps back, macOS may pick another app by itself a moment later.
         settled = 0
-        for _ in range(12):
+        element = AX.AXUIElementCreateApplication(window[0])
+        AX.AXUIElementSetMessagingTimeout(element, 0.3)
+        for _ in range(24):
             time.sleep(0.05)
             if _focus_wish is not wish:
                 return
@@ -210,6 +212,8 @@ def focus(window):
             if settled == 4:
                 return
             if not settled:
+                # macOS may ignore a plain request from an app in the background, but not this one.
+                AX.AXUIElementSetAttributeValue(element, "AXFrontmost", True)
                 app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
     threading.Thread(target=insist, daemon=True).start()
 

@@ -78,7 +78,7 @@ class Task:
 
     def wait_for(self, window):
         """Ghost has just had the keyboard or a click. Let the user's app get it back first."""
-        end, steady = time.monotonic() + 1, 0
+        end, steady = time.monotonic() + 1.5, 0
         while window and steady < 3 and time.monotonic() < end:
             steady = steady + 1 if system.foreground() == window else 0
             self.desktop.sleep(0.03)
