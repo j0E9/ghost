@@ -31,6 +31,7 @@ APPS = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "my fil
         "file manager": "Files", "browser": "Firefox"}
 SHORTCUTS = {"ctrl+y": "ctrl+shift+z"}
 SWITCH = "alt+tab"
+PEN_KEY = "P"  # Ctrl+Alt+D is "show desktop" in GNOME and Xfce
 CATCH_ALPHA = 0.01
 SPANS_MONITORS = True
 

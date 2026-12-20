@@ -72,21 +72,21 @@ class Task:
         # Ignored if the user has stopped this task in the meantime.
         self.app.q.put(("call", lambda: self.app.task is self and fn(*args)))
 
-    def wait_for(self, event):
+    def wait_until(self, event):
         while not event.wait(0.05):
             self.desktop.check()
 
-    def wait_for_window(self):
-        """The type box has just closed. Let the user's app get the keyboard back before using it."""
+    def wait_for(self, window):
+        """Ghost has just had the keyboard or a click. Let the user's app get it back first."""
         end, steady = time.monotonic() + 1, 0
-        while self.window and steady < 3 and time.monotonic() < end:
-            steady = steady + 1 if system.foreground() == self.window else 0
+        while window and steady < 3 and time.monotonic() < end:
+            steady = steady + 1 if system.foreground() == window else 0
             self.desktop.sleep(0.03)
 
     def work(self):
         reason = "I need Claude for that"
         try:
-            self.wait_for_window()
+            self.wait_for(self.window)
             if self.command:
                 try:
                     return self.post(self.app.finish, commands.run(self.command, self.desktop, self), 2000)
@@ -116,12 +116,13 @@ class Task:
         window, (x, y) = system.foreground(), system.cursor()
         answered, answer = threading.Event(), []
         self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()))
-        self.wait_for(answered)
+        self.wait_until(answered)
         # Put focus and mouse back where they were before the user clicked.
         system.set_cursor(x, y)
-        if system.foreground() != window:
+        if window:  # always: the system may still be about to move the focus elsewhere
             system.focus(window)
         self.desktop.sleep(0.2)
+        self.wait_for(window)
         return answer[0]
 
     def copy(self, text):
@@ -135,7 +136,7 @@ class Task:
         place = (desktop.left - self.app.x0, desktop.top - self.app.y0,
                  desktop.mw / desktop.w, desktop.mh / desktop.h)
         self.post(self.app.start_drawing, items, place, done)
-        self.wait_for(done)
+        self.wait_until(done)
 
 
 class Ghost(ScreenDraw):

@@ -261,7 +261,7 @@ class DesktopTest(unittest.TestCase):
         self.wait(0.8)
         s = self.state()
         x, y = s["x"] + 300, s["y"] + s["h"] + 80
-        self.press("d")
+        self.press(system.PEN_KEY.lower())
         self.until(lambda: self.app.drawing, "the hotkey did not start the pen")
         self.wait(0.6)
         system.key("5", True)  # blue
@@ -314,7 +314,10 @@ class DesktopTest(unittest.TestCase):
 
     def test_10_approval_card(self):
         answers = []
-        self.app.open_question("Send the test message?", answers.append)
+        self.app.get_ready()
+        task = self.app.task = ghost.Task(self.app, "", self.app.monitor)
+        asking = threading.Thread(target=lambda: answers.append(task.approve("Send the test message?")))
+        asking.start()
         self.wait(1.6)
         self.picture("question")
         self.assert_readable()
@@ -325,6 +328,8 @@ class DesktopTest(unittest.TestCase):
         self.wait(0.1)
         system.button("left", False)
         self.until(lambda: answers == [True], "the Yes button did not answer")
+        self.app.task = None
+        self.assertEqual(system.window_pid(system.foreground()), self.state()["pid"], "focus did not go back")
         self.dock.rest()
 
     def test_11_windows(self):

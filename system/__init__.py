@@ -5,7 +5,7 @@ The rest of Ghost calls `system.something()` and never asks which computer it is
 windows.py, mac.py and linux.py each provide the same names:
 
   Facts       OS, CHORD, DICTATION, LAUNCHER, APP_EXAMPLE, ADMIN_NOTE, APPS, SENSITIVE,
-              SHORTCUTS, SWITCH, CATCH_ALPHA, SPANS_MONITORS, font(), scale(), cannot_control()
+              SHORTCUTS, SWITCH, PEN_KEY, CATCH_ALPHA, SPANS_MONITORS, font(), scale(), cannot_control()
   Screens     virtual_screen(), monitors(), work_bottom(), grab(), read_text()
   Windows     foreground(), focus(), window_at(), window_pid(), window_exe(), window_rect(),
               is_desktop(), fills(), window_action(), show_desktop()

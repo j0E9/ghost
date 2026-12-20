@@ -31,6 +31,7 @@ APPS = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "files"
         "my files": "File Explorer", "explorer": "File Explorer", "browser": "Microsoft Edge"}
 SHORTCUTS = {}  # the built-in commands are written with Windows shortcuts
 SWITCH = "alt+tab"
+PEN_KEY = "D"
 CATCH_ALPHA = 0.01
 SPANS_MONITORS = True  # one window can cover several monitors
 

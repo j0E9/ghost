@@ -35,7 +35,7 @@ COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#32ade6", "#0a60ff", "#ff2dff", "#ff
 
 # ---- App -----------------------------------------------------------------
 class ScreenDraw:
-    HOTKEYS = {"D": "toggle", "Z": "undo", "C": "clear", "Q": "quit"}
+    HOTKEYS = {system.PEN_KEY: "toggle", "Z": "undo", "C": "clear", "Q": "quit"}
 
     def __init__(self):
         self.x0, self.y0, self.w, self.h = system.virtual_screen()
@@ -84,7 +84,7 @@ class ScreenDraw:
         self.hotkeys = system.Hotkeys(self.q, self.HOTKEYS)
         self.root.after(30, self.poll)
 
-        self.flash(f"Screen Draw ready - {system.CHORD}+D to draw, {system.CHORD}+Q to quit", 3500)
+        self.flash(f"Screen Draw ready - {system.CHORD}+{system.PEN_KEY} to draw, {system.CHORD}+Q to quit", 3500)
 
     # -- mode / HUD --
     def set_mode(self, on):

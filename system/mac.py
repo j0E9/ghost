@@ -35,6 +35,7 @@ SHORTCUTS = {"ctrl+c": "cmd+c", "ctrl+v": "cmd+v", "ctrl+x": "cmd+x", "ctrl+z": 
              "ctrl+w": "cmd+w", "alt+left": "cmd+[", "alt+right": "cmd+]", "f5": "cmd+r",
              "ctrl+home": "cmd+up", "ctrl+end": "cmd+down"}
 SWITCH = "cmd+tab"
+PEN_KEY = "D"
 CATCH_ALPHA = 0.05
 SPANS_MONITORS = False  # each monitor is its own space
 

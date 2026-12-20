@@ -140,7 +140,7 @@ On a Mac, Alt is the Option key.
 | Ctrl+Alt+A, or click the logo | Talk to Ghost (type; on Windows, Win+H dictates) |
 | Ctrl+Alt+X | **Stop** what Ghost is doing |
 | Ctrl+Alt+M | Microphone on / off |
-| Ctrl+Alt+D | Pen mode: draw with the mouse (1–7 colours, +/- size, Esc to exit) |
+| Ctrl+Alt+D (Linux: Ctrl+Alt+P) | Pen mode: draw with the mouse (1–7 colours, +/- size, Esc to exit) |
 | Ctrl+Alt+Z | Undo |
 | Ctrl+Alt+C | Clear the screen |
 | Ctrl+Alt+Q | Quit Ghost |
