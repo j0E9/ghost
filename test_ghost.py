@@ -9,6 +9,7 @@ from types import SimpleNamespace as NS
 from unittest import mock
 
 import agent
+import commands
 import control
 from control import Desktop, Stopped
 from voice import Segmenter, interpret
@@ -169,6 +170,89 @@ class GhostTest(unittest.TestCase):
                     control.open_target(bad)
             popen.assert_not_called()
             web.assert_not_called()
+
+    # -- built-in commands --
+    def run_command(self, text):
+        with mock.patch.object(commands, "front_window", lambda: 1):
+            return commands.run(commands.parse(text), self.desktop, self.ui)
+
+    def test_command_types_without_claude(self):
+        self.assertEqual(self.run_command("type hi"), "Typed")
+        self.assertEqual(len(self.sent), 4)
+
+    def test_command_asks_before_a_sensitive_window(self):
+        self.exe = "powershell.exe"
+        self.ui.approve.return_value = False
+        for text in ("type hi", "press enter", "close this window"):
+            with self.subTest(text=text), self.assertRaises(PermissionError):
+                self.run_command(text)
+        self.assertEqual(self.sent, [])
+
+    def test_stop_halts_a_command(self):
+        self.stop.set()
+        with self.assertRaises(Stopped):
+            self.run_command("volume up")
+        self.assertEqual(self.sent, [])
+
+    def test_open_needs_a_real_app_or_hands_over_to_claude(self):
+        apps = {"Notepad": "n", "Git GUI": "g", "Google Chrome": "c"}
+        with mock.patch.object(control, "installed_apps", lambda: apps), \
+                mock.patch.object(control, "open_target", lambda t: t):
+            self.assertEqual(self.run_command("open notepad"), "Notepad")
+            self.assertEqual(self.run_command("open chrome"), "Google Chrome")
+            self.assertEqual(self.run_command("open youtube"), "https://youtube.com")
+            for text in ("open it", "open pod bay doors"):
+                with self.subTest(text=text), self.assertRaises(commands.NotMine):
+                    self.run_command(text)
+
+
+class ParseTest(unittest.TestCase):
+    def test_phrases(self):
+        for text, name, arg in [
+            ("Open Notepad.", "open", "Notepad"),
+            ("please open the calculator app", "open", "calculator"),
+            ("Can you open Notepad, please?", "open", "Notepad"),
+            ("open YouTube dot com", "visit", "https://YouTube.com"),
+            ("go to github.com/j0E9", "visit", "https://github.com/j0E9"),
+            ("google best pizza & pasta", "visit", "https://www.google.com/search?q=best+pizza+%26+pasta"),
+            ("Scroll down.", "scroll", ("down", 6)),
+            ("scroll up a little", "scroll", ("up", 2)),
+            ("scroll down three times", "scroll", ("down", 18)),
+            ("Press Enter", "key", ("enter", 1)),
+            ("press control shift T", "key", ("ctrl+shift+t", 1)),
+            ("press Ctrl+S", "key", ("ctrl+s", 1)),
+            ("press the down arrow key twice", "key", ("down", 2)),
+            ("press tab 3 times", "key", ("tab", 3)),
+            ("copy that", "key", ("ctrl+c", 1)),
+            ("scroll to the bottom", "key", ("ctrl+end", 1)),
+            ("type Hello, World", "type", "Hello, World"),
+            ('type "a poem"', "type", "a poem"),
+            ("type exactly the end", "type", "the end"),
+            ("close this window", "window", "close"),
+            ("minimise the window", "window", "minimise"),
+            ("Read my screen.", "read_screen", None),
+            ("copy the text on my screen", "copy_screen", None),
+            ("read this window", "read_window", None),
+            ("take a screenshot", "screenshot", None),
+            ("what time is it?", "time", None),
+            ("what can you do?", "help", None),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(commands.parse(text)[:2], (name, arg))
+
+    def test_everything_else_goes_to_claude(self):
+        for text in ["open Notepad and write a shopping list", "what is on my screen?", "draw a cat",
+                     "type a poem about rain", "type hello and press enter", "type hi in Notepad",
+                     "press the save button", "press control alt X", "scroll down and tell me what this says",
+                     "copy the phone number on this page", "close all my windows and shut down",
+                     "open the file I saved yesterday in Word", "close the door", "play some jazz",
+                     "what time is it in Tokyo?", "don't open Notepad", "", "type"]:
+            with self.subTest(text=text):
+                self.assertIsNone(commands.parse(text))
+
+    def test_spoken_full_stop_is_not_typed(self):
+        self.assertEqual(commands.parse("Type hello there.", spoken=True).arg, "hello there")
+        self.assertEqual(commands.parse("Type hello there.").arg, "hello there.")
 
 
 class VoiceTest(unittest.TestCase):
