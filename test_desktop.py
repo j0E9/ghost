@@ -66,6 +66,9 @@ class DesktopTest(unittest.TestCase):
         _, left, top, w, h = system.monitors()[0]
         cls.target = subprocess.Popen([sys.executable, script, cls.state_file, str(left + 120), str(top + 90)])
         cls.wait(3)
+        if system.OS == "macOS":  # it does not always let a program that was just started come to the front
+            system.focus((cls.target.pid, 0))
+            cls.wait(1)
 
     @classmethod
     def tearDownClass(cls):

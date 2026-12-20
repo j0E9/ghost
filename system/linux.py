@@ -4,6 +4,7 @@ Wayland does not let one app control or watch the others, so on Wayland only Gho
 own windows, voice, drawing and opening apps work; see cannot_control().
 """
 
+import atexit
 import os
 import re
 import select
@@ -411,21 +412,38 @@ def needs_shift(char):
     return found[1] if found else None
 
 
-_spare = None
+_spare = None  # keycodes that type nothing
+_lent = {}  # character: the spare keycode that types it, oldest first
 
 
-def _spare_key():
-    """A keycode that types nothing, to lend to characters the keyboard does not have."""
+def _lend_key(c):
+    """Make a spare key type a character the keyboard does not have. It stays that way until
+    Ghost quits or runs out of keys: a busy app looks the key up later than it was pressed."""
     global _spare
+    d = _x()
     if _spare is None:
-        d = _x()
         first, last = d.display.info.min_keycode, d.display.info.max_keycode
         table = d.get_keyboard_mapping(first, last - first + 1)
-        free = [first + i for i, row in enumerate(table) if not any(row)]
-        if not free:
+        _spare = [first + i for i, row in enumerate(table) if not any(row)][-40:]
+        if _spare:
+            atexit.register(_return_keys, list(_spare))
+    if c not in _lent:
+        if not _spare and not _lent:
             raise OSError("No free key to type special characters with")
-        _spare = free[-1]
-    return _spare
+        code = _spare.pop() if _spare else _lent.pop(next(iter(_lent)))
+        sym = _keysym(c)
+        d.change_keyboard_mapping(code, [(sym, sym)])
+        d.sync()
+        _lent[c] = code
+        time.sleep(0.08)  # let the app notice the new key
+    return _lent[c]
+
+
+def _return_keys(codes):
+    with _lock:
+        for code in codes:
+            _x().change_keyboard_mapping(code, [(0, 0)])
+        _x().sync()
 
 
 @_locked
@@ -436,21 +454,13 @@ def char(c):
         if c.isalpha() and _root().query_pointer().mask & X.LockMask:
             shift = not shift  # Caps Lock is on
     else:
-        code, shift = _spare_key(), False
-        sym = _keysym(c)
-        _x().change_keyboard_mapping(code, [(sym, sym)])
-        _x().sync()
-        time.sleep(0.03)  # let the app notice the new key
+        code, shift = _lend_key(c), False
     if shift:
         key("shift", True)
     _fake(X.KeyPress, code)
     _fake(X.KeyRelease, code)
     if shift:
         key("shift", False)
-    if not found:
-        time.sleep(0.03)
-        _x().change_keyboard_mapping(code, [(0, 0)])
-        _x().sync()
 
 
 def risky_shortcut(keys):
