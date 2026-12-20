@@ -17,6 +17,8 @@ import time
 import webbrowser
 from ctypes import wintypes
 
+import reader
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -220,6 +222,12 @@ def window_exe(hwnd):
         kernel32.CloseHandle(handle)
 
 
+def grab(bbox):
+    """The pixels of a screen area (left, top, right, bottom), at full resolution."""
+    from PIL import ImageGrab
+    return ImageGrab.grab(bbox, all_screens=True).convert("RGB")
+
+
 # ---- Opening apps --------------------------------------------------------
 _apps = None
 
@@ -292,8 +300,8 @@ class Desktop:
 
     # -- eyes --
     def _grab(self, bbox, size):
-        from PIL import Image, ImageGrab
-        shot = ImageGrab.grab(bbox, all_screens=True).convert("RGB")
+        from PIL import Image
+        shot = grab(bbox)
         if shot.size != size:
             shot = shot.resize(size, Image.LANCZOS)
         buf = io.BytesIO()
@@ -316,6 +324,21 @@ class Desktop:
         w, h = b[0] - a[0], b[1] - a[1]
         scale = min(self.w / w, self.h / h)
         return self._grab((*a, *b), (max(1, int(w * scale)), max(1, int(h * scale))))
+
+    def read_text(self, region):
+        """Exact text on this monitor, or in [x0, y0, x1, y1], one line per row with its centre."""
+        self.check()
+        x0, y0, x1, y1 = region or (0, 0, self.w, self.h)
+        left, top = self.to_screen((x0, y0))
+        right, bottom = self.to_screen((min(x1, self.w - 1), min(y1, self.h - 1)))
+        if right <= left or bottom <= top:
+            raise ValueError("The region is empty")
+        rows = []
+        for line in reader.read(grab((left, top, right + 1, bottom + 1))):
+            x, y = self.from_screen(left + line.x, top + line.y)
+            rows.append(f"({x}, {y}) {line.text}")
+        self.check()
+        return "\n".join(rows) or "No text found there"
 
     # -- coordinates --
     def to_screen(self, point):

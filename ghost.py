@@ -7,7 +7,7 @@ and Ghost looks at your screen and does it: draws, opens apps, clicks, types.
 Say "Hey Ghost" and what you want, or press Ctrl+Alt+A or click the logo and type it:
     "open Notepad and write a shopping list"
     "circle the close button"
-    "scroll down and tell me what this page is about"
+    "what is on my screen?"
 
 Hotkeys:
   Ctrl+Alt+A   ask Ghost
@@ -96,6 +96,9 @@ class Task:
         self.desktop.sleep(0.2)
         return answer[0]
 
+    def copy(self, text):
+        self.post(self.app.copy, text)
+
     def draw(self, items, desktop):
         done = threading.Event()
         place = (desktop.left - self.app.x0, desktop.top - self.app.y0,
@@ -149,6 +152,10 @@ class Ghost(ScreenDraw):
         if on and self.task:
             return  # the pen layer would swallow Ghost's own clicks
         super().set_mode(on)
+
+    def copy(self, text):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
 
     # ---- voice ----
     def on_ears(self, state, message):
@@ -205,6 +212,8 @@ class Ghost(ScreenDraw):
 
     def stop_task(self):
         if not self.task:
+            if self.dock.kind == "note":  # done reading a long answer
+                self.dock.rest()
             return
         self.task.stop.set()
         self.task = None

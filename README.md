@@ -18,6 +18,9 @@ games, and never appears in the screenshots Ghost takes.
 - **Control your desktop.** "Open Notepad and write a shopping list", "scroll down and
   tell me what this page says". Ghost opens apps and websites, clicks, drags, scrolls,
   types and uses shortcuts, checking the screen after each step.
+- **Tell you what's on your screen.** "What is on my screen?", "what does this error mean?",
+  "copy the phone number on this page". Ghost looks at your monitors and reads the exact
+  words with the text recognition (OCR) built into Windows, which runs on your PC.
 - **Draw on your screen.** "Draw a cat", "circle the close button", "point at the search
   bar and write 'click here'". Ghost takes a screenshot, works out where things are, and
   sketches the answer stroke by stroke on a transparent, click-through overlay.
@@ -89,6 +92,7 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
 - `dock.py`: the logo and the animated dock.
 - `agent.py`: the AI loop and its instructions.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
+- `reader.py`: reads text on the screen (OCR).
 - `voice.py`: the microphone, the wake phrase and speech to text.
 - `test_ghost.py`: tests (`.\.venv\Scripts\python.exe -m unittest`).
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.
@@ -99,5 +103,7 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
   one monitor, the one you're working on, unless Ghost needs to look at another. Close
   anything private first.
 - Longer jobs take more steps, so they cost more than a single drawing.
+- Text recognition covers the languages installed in Windows, and can slip on code and web
+  addresses (0 and O, 1 and l).
 - Can't control admin windows, or draw over fullscreen-exclusive games.
 - Windows only.

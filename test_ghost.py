@@ -123,6 +123,32 @@ class GhostTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.desktop.select_monitor(2)
 
+    def test_read_text_gives_clickable_positions(self):
+        self.desktop.select_monitor(1)  # 3840x2160, shown to Claude at a smaller size
+        lines = [control.reader.Line("Save", 1920, 1080)]
+        with mock.patch.object(control, "grab", lambda bbox: bbox), \
+                mock.patch.object(control.reader, "read", lambda image: lines):
+            text = self.desktop.read_text([])
+        x, y = map(int, text[1:text.index(")")].split(","))
+        self.assertTrue(abs(x - self.desktop.w / 2) <= 1 and abs(y - self.desktop.h / 2) <= 1, text)
+        self.assertTrue(text.endswith("Save"))
+        with self.assertRaises(ValueError):
+            self.desktop.read_text([50, 50, 50, 50])
+
+    def test_reading_needs_no_new_screenshot_but_copies(self):
+        with mock.patch.object(Desktop, "read_text", lambda self, region: "(1, 2) hi"):
+            self.run_agent([call("read_text", {"region": []}, False), call("copy_text", {"text": "hi"}, False)], "ok")
+        self.ui.copy.assert_called_once_with("hi")
+        self.assertEqual([len(r["content"]) for r in self.results()], [1, 1])
+
+    def test_looking_at_the_other_monitor_shows_it(self):
+        with mock.patch.object(Desktop, "read_text", lambda self, region: f"on {self.monitor}"):
+            self.run_agent([call("select_monitor", {"index": 1}, False),
+                            call("read_text", {"region": []}, False)], "ok")
+        self.assertEqual(self.results()[1]["content"][0]["text"], "on 1")
+        self.assertEqual(self.results()[1]["content"][-1]["type"], "image")
+        self.assertEqual(self.sent, [])
+
     def test_keys(self):
         self.assertEqual(control.parse_keys("ctrl+shift+Escape"), [0x11, 0x10, 0x1B])
         self.assertEqual(control.parse_keys("F5"), [0x74])
