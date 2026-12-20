@@ -1,0 +1,148 @@
+"""Checks Ghost's agent loop and safety rules. No API calls, no real mouse or keyboard.
+
+Run: .\\.venv\\Scripts\\python.exe -m unittest
+"""
+
+import threading
+import unittest
+from types import SimpleNamespace as NS
+from unittest import mock
+
+import agent
+import control
+from control import Desktop, Stopped
+
+
+def call(name, args=None, computer=True):
+    return NS(type="tool_use", id=f"id_{name}", name=name, input=args or {},
+              toolset_name="computer" if computer else None)
+
+
+class FakeClient:
+    def __init__(self, *turns):
+        self.turns, self.requests = list(turns), []
+        self.beta = NS(messages=NS(create=self.create))
+
+    def create(self, **kw):
+        self.requests.append(list(kw["messages"]))
+        turn = self.turns.pop(0)
+        if isinstance(turn, str):
+            return NS(stop_reason="end_turn", content=[NS(type="text", text=turn)])
+        return NS(stop_reason="tool_use", content=turn)
+
+
+class GhostTest(unittest.TestCase):
+    def setUp(self):
+        self.sent = []
+        for target, value in {
+            "_send": lambda *i: self.sent.extend(i),
+            "monitors": lambda: [(1, 0, 0, 1920, 1080), (2, 1920, 0, 3840, 2160)],
+            "window_exe": lambda hwnd: self.exe,
+        }.items():
+            p = mock.patch.object(control, target, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for target in ("SetCursorPos", "ClipCursor"):
+            p = mock.patch.object(control.user32, target, mock.Mock(return_value=1))
+            setattr(self, target, p.start())
+            self.addCleanup(p.stop)
+        p = mock.patch.object(Desktop, "_grab", lambda *a: {"type": "image"})
+        p.start()
+        self.addCleanup(p.stop)
+        self.exe = "notepad.exe"
+        self.stop = threading.Event()
+        self.desktop = Desktop(self.stop)
+        self.ui = mock.Mock()
+
+    def run_agent(self, *turns):
+        self.client = FakeClient(*turns)
+        return agent.Agent(self.client, self.desktop, self.ui).run("do it")
+
+    def results(self, turn=1):
+        return self.client.requests[turn][-1]["content"]
+
+    def test_batch_runs_in_order_and_gets_a_screenshot(self):
+        note = self.run_agent([call("left_click", {"coordinate": [10, 20]}), call("type", {"text": "hi"})], "Done.")
+        self.assertEqual(note, "Done.")
+        first, last = self.results()
+        self.assertEqual(first["toolset_name"], "computer")
+        self.assertEqual(last["content"][-1]["type"], "image")
+        self.assertEqual(len(self.sent), 2 + 4)
+
+    def test_failure_halts_the_rest_of_the_batch(self):
+        self.run_agent([call("left_click", {"coordinate": [9999, 5]}), call("type", {"text": "no"})], "ok")
+        bad, skipped = self.results()
+        self.assertTrue(bad["is_error"])
+        self.assertEqual(skipped["content"], agent.HALTED)
+        self.assertEqual(self.sent, [])
+
+    def test_sensitive_window_needs_approval_once(self):
+        self.exe = "powershell.exe"
+        self.ui.approve.return_value = True
+        self.run_agent([call("type", {"text": "a"}), call("type", {"text": "b"})], "ok")
+        self.ui.approve.assert_called_once()
+        self.assertEqual(len(self.sent), 4)
+
+    def test_no_means_no(self):
+        self.exe = "powershell.exe"
+        self.ui.approve.return_value = False
+        self.run_agent([call("type", {"text": "a"}), call("key", {"text": "Return"})], "ok")
+        self.assertEqual(self.sent, [])
+        self.assertIn("said no", self.results()[0]["content"])
+
+    def test_risky_shortcuts_ask_every_time(self):
+        self.ui.approve.return_value = True
+        self.run_agent([call("key", {"text": "shift+Delete"}), call("key", {"text": "super+r"}),
+                        call("key", {"text": "shift+Delete"})], "ok")
+        self.assertEqual(self.ui.approve.call_count, 3)
+
+    def test_denied_permission_blocks_later_actions(self):
+        self.ui.approve.return_value = False
+        self.run_agent([call("ask_permission", {"question": "Send?"}, False), call("key", {"text": "Return"})], "ok")
+        self.assertEqual(self.sent, [])
+
+    def test_stop_ends_the_run_and_releases_the_mouse(self):
+        self.ui.status.side_effect = lambda t: self.stop.set() if t == "Typing" else None
+        with self.assertRaises(Stopped):
+            self.run_agent([call("left_mouse_down"), call("type", {"text": "x"})], "ok")
+        self.assertEqual([i.mi.dwFlags for i in self.sent], [0x2, 0x4])
+
+    def test_stop_mid_sentence_and_keys_released(self):
+        with self.assertRaises(Stopped), control.Held([0x10]):
+            self.stop.set()
+            self.desktop._type("hello")
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(self.sent[1].ki.dwFlags & control.KEYUP)
+
+    def test_monitor_scaling(self):
+        self.desktop.select_monitor(1)
+        self.assertLessEqual(self.desktop.w, 1960)
+        x, y = self.desktop.to_screen((self.desktop.w - 1, self.desktop.h - 1))
+        self.assertTrue(5750 < x < 5760 and 2150 < y < 2160)
+        with self.assertRaises(ValueError):
+            self.desktop.select_monitor(2)
+
+    def test_keys(self):
+        self.assertEqual(control.parse_keys("ctrl+shift+Escape"), [0x11, 0x10, 0x1B])
+        self.assertEqual(control.parse_keys("F5"), [0x74])
+        self.assertIn(0x11, control.parse_keys("ctrl++"))
+        for bad in ("ctrl+alt+x", "nonsense"):
+            with self.assertRaises(ValueError):
+                control.parse_keys(bad)
+
+    def test_open_only_takes_known_apps_and_web_addresses(self):
+        apps = {"Notepad": "n", "Word": "w", "WordPad": "p"}
+        self.assertEqual(control.find_app("notepad", apps), "Notepad")
+        self.assertEqual(control.find_app("word", apps), "Word")
+        with mock.patch.object(control, "installed_apps", lambda: apps), \
+                mock.patch.object(control.subprocess, "Popen") as popen, \
+                mock.patch.object(control.webbrowser, "open") as web:
+            for bad in ("cmd /c del x", "C:\\x.exe", "file:///C:/x", "javascript:1"):
+                with self.assertRaises(ValueError):
+                    control.open_target(bad)
+            popen.assert_not_called()
+            web.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

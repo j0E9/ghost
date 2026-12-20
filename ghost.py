@@ -1,286 +1,337 @@
 """
 Ghost - an invisible AI assistant that lives on your Windows desktop.
 
-No app window, no interface: Ghost sits in the background, listens for what you
-ask, sees your screen, and acts on it. Its first skill is drawing on the screen.
+No app window, no interface: Ghost sits in the background, sees your screen when
+you ask for something, and does it: draws on the screen, opens apps, clicks, types.
 
 Press Ctrl+Alt+A, type (or press Win+H and SAY) something like:
-    "draw a cat in the middle"
+    "open Notepad and write a shopping list"
     "circle the close button"
-    "draw an arrow pointing at the search bar and write 'click here'"
-Press Enter. Claude looks at your screen and draws the answer on top of it,
-stroke by stroke. Your drawings stay click-through, so you can keep working.
+    "scroll down and tell me what this page is about"
 
 Hotkeys:
-  Ctrl+Alt+A   ask the AI to draw something
+  Ctrl+Alt+A   ask Ghost
+  Ctrl+Alt+X   STOP whatever Ghost is doing
   Ctrl+Alt+D   draw yourself with the mouse (from screen_draw.py)
   Ctrl+Alt+Z   undo last drawing      Ctrl+Alt+C   clear all
   Ctrl+Alt+Q   quit
 
-Needs: pip install anthropic pillow, plus Claude API credentials
+Needs: pip install -r requirements.txt, plus Claude API credentials
 (`ant auth login`, or set ANTHROPIC_API_KEY).
 """
 
-import base64
-import io
-import json
 import math
 import sys
 import threading
 import tkinter as tk
 
-from screen_draw import ScreenDraw
+import control
+from agent import Agent
+from control import Desktop, Stopped
+from screen_draw import (WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+                         ScreenDraw, add_exstyle, hwnd_of, user32)
 
-MODEL = "claude-opus-5-5"
-
-SYSTEM = """You draw on top of the user's computer screen. You receive a screenshot \
-and a request, and you answer with drawing instructions that are painted over the \
-screen as a transparent overlay.
-
-Coordinates are absolute pixels in the screenshot you were given (origin top-left). \
-Use the screenshot to place things: if the user mentions something on screen \
-("circle the button", "point at the logo"), find it and draw around/at it. If they \
-just ask for a picture ("draw a cat"), draw it at a sensible spot and size \
-(by default centred, about a third of the screen height) unless they say where.
-
-Each item is either:
-- kind "line": a pen stroke through `points` given as a flat list [x1, y1, x2, y2, ...]. \
-Use enough points for smooth curves (a circle needs ~24-40 points; close shapes by \
-repeating the first point). `text` is "".
-- kind "text": a label at the first point in `points` ([x, y], the text centre); \
-`width` is the font size in px.
-
-Use clear bright colours (hex like "#ff3b30") and pen widths around 3-8. Draw like a \
-confident illustrator: outlines first, then details. Keep it under ~60 items. \
-`message` is a very short note to the user about what you drew."""
-
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "message": {"type": "string"},
-        "items": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "kind": {"type": "string", "enum": ["line", "text"]},
-                    "color": {"type": "string"},
-                    "width": {"type": "number"},
-                    "points": {"type": "array", "items": {"type": "number"}},
-                    "text": {"type": "string"},
-                },
-                "required": ["kind", "color", "width", "points", "text"],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "required": ["message", "items"],
-    "additionalProperties": False,
-}
+BG, FG, DIM, ACCENT, WARN = "#222222", "#eeeeee", "#bbbbbb", "#32ade6", "#ffcc00"
+WDA_EXCLUDEFROMCAPTURE = 0x11
 
 
-def resized_size(width, height, max_edge=2576, max_tokens=4784):
-    """Size Claude processes an image at (Claude 4.7+ tier), so coordinates line up."""
-    def fits(w, h):
-        return (math.ceil(w / 28) * 28 <= max_edge and math.ceil(h / 28) * 28 <= max_edge
-                and math.ceil(w / 28) * math.ceil(h / 28) <= max_tokens)
-    if fits(width, height):
-        return width, height
-    if height > width:
-        h, w = resized_size(height, width, max_edge, max_tokens)
-        return w, h
-    aspect = width / height
-    lo, hi = 1, width
-    while lo + 1 < hi:
-        mid = (lo + hi) // 2
-        if fits(mid, max(round(mid / aspect), 1)):
-            lo = mid
-        else:
-            hi = mid
-    return lo, max(round(lo / aspect), 1)
-
-
-def ask_claude(request, png_bytes, img_w, img_h):
-    """Returns (message, items) with coordinates in the screenshot's pixel space."""
+def explain(error):
+    """A short note for the user about why a request failed."""
     import anthropic
+    if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+        return "Claude did not accept the sign-in. Check your API key or run `ant auth login`."
+    if isinstance(error, anthropic.RateLimitError):
+        return "Claude is rate limited right now. Try again in a minute."
+    if isinstance(error, anthropic.APIStatusError):
+        return f"Claude API error {error.status_code}: {error.message}"[:300]
+    if isinstance(error, anthropic.APIConnectionError):
+        return "Could not reach Claude. Check your internet connection."
+    text = f"{type(error).__name__}: {error}"
+    if any(word in text.lower() for word in ("authentication", "api_key", "credentials")):
+        return "No Claude API sign-in: run `ant auth login` or set ANTHROPIC_API_KEY."
+    return text[:300]
 
-    client = anthropic.Anthropic()
-    response = client.beta.messages.create(
-        model=MODEL,
-        max_tokens=16000,
-        system=SYSTEM,
-        output_config={
-            "effort": "medium",
-            "format": {"type": "json_schema", "schema": SCHEMA},
-        },
-        # If Claude Opus 5.5 declines, let the API retry on a fallback model.
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
-        messages=[{
-            "role": "user",
-            "content": [
-                {"type": "image", "source": {
-                    "type": "base64", "media_type": "image/png",
-                    "data": base64.standard_b64encode(png_bytes).decode()}},
-                {"type": "text", "text":
-                    f"Screenshot is {img_w}x{img_h} px.\nRequest: {request}"},
-            ],
-        }],
-    )
-    if response.stop_reason == "refusal":
-        return "Claude declined to draw that.", []
-    if response.stop_reason == "max_tokens":
-        return "That drawing was too big - try something simpler.", []
-    text = next(b.text for b in response.content if b.type == "text")
-    data = json.loads(text)
-    return data.get("message", ""), data.get("items", [])
+
+class Task:
+    """One request. Runs on its own thread; everything visible goes through app.q."""
+
+    def __init__(self, app, request, monitor):
+        self.app, self.request = app, request
+        self.stop = threading.Event()
+        self.desktop = Desktop(self.stop, monitor)
+        self.thread = threading.Thread(target=self.work, daemon=True)
+
+    def post(self, fn, *args):
+        # Ignored if the user has stopped this task in the meantime.
+        self.app.q.put(("call", lambda: self.app.task is self and fn(*args)))
+
+    def wait_for(self, event):
+        while not event.wait(0.05):
+            self.desktop.check()
+
+    def work(self):
+        try:
+            note = Agent(self.app.make_client(), self.desktop, self).run(self.request)
+        except Stopped:
+            return
+        except Exception as e:
+            note = explain(e)
+        self.post(self.app.finish, note)
+
+    # -- what the agent can ask of the screen --
+    def status(self, text):
+        self.post(self.app.show_note, f"{text}...   (Ctrl+Alt+X to stop)", None)
+
+    def approve(self, question):
+        window, (x, y) = control.user32.GetForegroundWindow(), control.cursor_position()
+        answered, answer = threading.Event(), []
+        self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()))
+        self.wait_for(answered)
+        # Put focus and mouse back where they were before the user clicked.
+        control.user32.SetCursorPos(x, y)
+        if control.user32.GetForegroundWindow() != window:
+            control.user32.SetForegroundWindow(window)
+        self.desktop.sleep(0.2)
+        return answer[0]
+
+    def draw(self, items, desktop):
+        done = threading.Event()
+        place = (desktop.left - self.app.x0, desktop.top - self.app.y0,
+                 desktop.mw / desktop.w, desktop.mh / desktop.h)
+        self.post(self.app.start_drawing, items, place, done)
+        self.wait_for(done)
 
 
 class Ghost(ScreenDraw):
+    HOTKEYS = {**ScreenDraw.HOTKEYS, "A": "ask", "X": "stop"}
+
     def __init__(self):
+        self.task = None
+        self.can_stop = True
+        self.jobs = []
+        self.animating = False
+        self.prompt_win = self.question_win = self.note_win = None
+        self.note_timer = None
+        self.monitor = control.active_monitor()
+        self.user_window = None
         super().__init__()
-        self.busy = False
-        self.anim_queue = []
-        self.anim_tag = None
-        self.prompt_win = None
         self.flash("Ghost is ready - press Ctrl+Alt+A and tell me what you need", 4000)
 
-    # ---- prompt box ----
+    def make_client(self):
+        import anthropic
+        return anthropic.Anthropic()
+
+    # ---- commands ----
     def on_command(self, cmd, arg):
         if cmd == "ask":
             self.open_prompt()
+        elif cmd == "stop":
+            self.stop_task()
+        elif cmd == "call":
+            arg()
+        elif cmd == "hotkey_taken" and arg == "stop":
+            self.can_stop = False
 
-    def open_prompt(self):
-        if self.busy:
-            self.flash("Still drawing the last one...")
+    def set_mode(self, on):
+        if on and self.task:
+            return  # the pen layer would swallow Ghost's own clicks
+        super().set_mode(on)
+
+    def stop_task(self):
+        if not self.task:
             return
-        if self.prompt_win:
-            self.prompt_win.destroy()
+        self.task.stop.set()
+        self.task = None
+        self.jobs.clear()
+        self.close_question()
+        self.flash("Stopped", 2000)
+
+    def finish(self, note):
+        self.task = None
+        self.flash(note, max(5000, len(note) * 70))
+
+    def quit(self):
+        if self.task:
+            self.task.stop.set()
+            if self.task.thread.is_alive():
+                self.task.thread.join(1)  # let it release keys and buttons
+        super().quit()
+
+    # ---- small windows ----
+    def popup(self, width, border):
         win = tk.Toplevel(self.root)
+        win.withdraw()
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg="#222222", highlightbackground="#32ade6", highlightthickness=2)
-        W, H = 640, 92
-        win.geometry(f"{W}x{H}+{self.x0 + (self.w - W) // 2}+{self.y0 + self.h - H - 120}")
+        win.configure(bg=BG, highlightbackground=border, highlightcolor=border, highlightthickness=2)
+        win.minsize(width, 1)
+        return win
+
+    def place(self, win, width, above_bottom, exstyle):
+        """Show a popup at the bottom centre of the monitor in use, hidden from screenshots."""
+        found = control.monitors()
+        _, left, top, w, h = found[min(self.monitor, len(found) - 1)]
+        win.update_idletasks()
+        height = win.winfo_reqheight()
+        win.geometry(f"{width}x{height}+{left + (w - width) // 2}+{top + h - height - above_bottom}")
+        win.deiconify()
+        add_exstyle(win, exstyle)
+        user32.SetWindowDisplayAffinity(hwnd_of(win), WDA_EXCLUDEFROMCAPTURE)
+
+    def show_note(self, text, ms):
+        if self.note_timer:
+            self.root.after_cancel(self.note_timer)
+            self.note_timer = None
+        if not self.note_win:
+            self.note_win = self.popup(560, ACCENT)
+            self.note_win.attributes("-alpha", 0.95)
+            self.note_label = tk.Label(self.note_win, bg=BG, fg=FG, font=("Segoe UI", 10),
+                                       wraplength=520, justify="center")
+            self.note_label.pack(padx=16, pady=9)
+        self.note_label.configure(text=text)
+        self.place(self.note_win, 560, 60,
+                   WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        if ms:
+            self.note_timer = self.root.after(ms, self.hide_note)
+
+    def hide_note(self):
+        self.note_timer = None
+        self.note_win.withdraw()
+
+    def flash(self, text, ms=2000):
+        self.show_note(text, ms)
+
+    def open_question(self, question, answer):
+        self.close_question()
+        win = self.question_win = self.popup(560, WARN)
+        tk.Label(win, text="Ghost needs your OK", bg=BG, fg=WARN,
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
+        tk.Label(win, text=question, bg=BG, fg=FG, font=("Segoe UI", 12), wraplength=520,
+                 justify="left").pack(anchor="w", padx=16)
+        row = tk.Frame(win, bg=BG)
+        row.pack(anchor="e", padx=16, pady=12)
+        for text, yes, color in (("No", False, "#444444"), ("Yes, do it", True, "#0a60ff")):
+            tk.Button(row, text=text, bg=color, fg="white", relief="flat", padx=16, pady=4,
+                      font=("Segoe UI", 10), takefocus=False,
+                      command=lambda y=yes: (self.close_question(), answer(y))
+                      ).pack(side="left", padx=(8, 0))
+        # Mouse only and never focused, so a stray Enter cannot approve anything.
+        self.place(win, 560, 120, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+
+    def close_question(self):
+        if self.question_win:
+            self.question_win.destroy()
+            self.question_win = None
+
+    # ---- prompt box ----
+    def open_prompt(self):
+        if self.task:
+            self.flash("Still working on the last one. Ctrl+Alt+X stops it.", 3000)
+            return
+        if not self.can_stop:
+            self.flash("Another app is using Ctrl+Alt+X, my stop key, so I won't take control. "
+                       "Close that app and restart me.", 8000)
+            return
+        if self.prompt_win:
+            self.close_prompt()
+        else:
+            self.user_window = control.user32.GetForegroundWindow()
+            self.monitor = control.active_monitor()
+        self.set_mode(False)
+        win = self.prompt_win = self.popup(640, ACCENT)
         tk.Label(win, text="What can I do?   (Win+H to speak  ·  Enter to send  ·  Esc to cancel)",
-                 bg="#222222", fg="#bbbbbb", font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(10, 4))
+                 bg=BG, fg=DIM, font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(10, 4))
         entry = tk.Entry(win, font=("Segoe UI", 14), bg="#111111", fg="white",
                          insertbackground="white", relief="flat")
-        entry.pack(fill="x", padx=12, ipady=6)
+        entry.pack(fill="x", padx=12, pady=(0, 12), ipady=6)
         entry.bind("<Return>", lambda e: self.submit(entry.get()))
         entry.bind("<Escape>", lambda e: self.close_prompt())
-        self.prompt_win = win
-        win.after(50, lambda: (win.focus_force(), entry.focus_set()))
+        self.place(win, 640, 120, WS_EX_TOOLWINDOW)
+        win.after(50, lambda: win.winfo_exists() and (win.focus_force(), entry.focus_set()))
 
     def close_prompt(self):
         if self.prompt_win:
             self.prompt_win.destroy()
             self.prompt_win = None
+            if self.user_window:  # back to the app the user was in
+                control.user32.SetForegroundWindow(self.user_window)
 
     def submit(self, text):
         text = text.strip()
         self.close_prompt()
         if not text:
             return
-        self.busy = True
-        # Let the prompt box vanish before taking the screenshot.
-        self.root.after(200, lambda: self.capture_and_ask(text))
+        self.task = Task(self, text, self.monitor)
+        self.show_note("Thinking...   (Ctrl+Alt+X to stop)", None)
+        # Let the app underneath come back to the front first.
+        self.root.after(200, self.task.thread.start)
 
-    def capture_and_ask(self, text):
-        from PIL import ImageGrab
-        self.surface.delete("flash")
-        self.root.update()
-        shot = ImageGrab.grab(all_screens=True)
-        sw, sh = shot.size
-        rw, rh = resized_size(sw, sh)
-        if (rw, rh) != (sw, sh):
-            shot = shot.resize((rw, rh))
-        buf = io.BytesIO()
-        shot.save(buf, "PNG")
-        sx, sy = self.w / rw, self.h / rh   # screenshot px -> overlay px
-        self.show_thinking(text)
-
-        def work():
-            try:
-                msg, items = ask_claude(text, buf.getvalue(), rw, rh)
-                self.root.after(0, lambda: self.start_drawing(msg, items, sx, sy))
-            except Exception as e:
-                err = f"{type(e).__name__}: {e}"
-                if "auth" in err.lower() or "api_key" in err.lower() or "credentials" in err.lower():
-                    err = "No Claude API sign-in: run `ant auth login` or set ANTHROPIC_API_KEY"
-                self.root.after(0, lambda: self.fail(err[:110]))
-        threading.Thread(target=work, daemon=True).start()
-
-    def show_thinking(self, text):
-        self.surface.delete("thinking")
-        cx = self.w // 2
-        self.surface.create_rectangle(cx - 260, self.h - 70, cx + 260, self.h - 36,
-                                      fill="#222222", outline="#32ade6", tags="thinking")
-        self.surface.create_text(cx, self.h - 53, fill="#eeeeee", font=("Segoe UI", 10),
-                                 text=f"Thinking about: {text[:60]}", tags="thinking")
-
-    def fail(self, err):
-        self.busy = False
-        self.surface.delete("thinking")
-        self.flash(err, 6000)
-
-    # ---- animated rendering ----
-    def start_drawing(self, msg, items, sx=1.0, sy=1.0):
-        self.surface.delete("thinking")
+    # ---- animated drawing ----
+    def start_drawing(self, items, place=(0, 0, 1, 1), done=None):
+        ox, oy, sx, sy = place
+        self.ink.lift()  # other always-on-top windows may have covered the drawing layer
         self.stroke_n += 1
         tag = f"ai{self.stroke_n}"
-        self.anim_tag = tag
-        self.anim_queue = []
         for it in items:
-            pts = it.get("points") or []
-            xy = [(pts[i] * sx, pts[i + 1] * sy) for i in range(0, len(pts) - 1, 2)]
+            pts = it["points"]
+            xy = [(ox + pts[i] * sx, oy + pts[i + 1] * sy) for i in range(0, len(pts) - 1, 2)]
             if not xy:
                 continue
-            color = it.get("color") or "#ff3b30"
-            width = max(1.0, float(it.get("width") or 4))
-            if it.get("kind") == "text":
-                self.anim_queue.append(("text", xy[0], color, width * min(sx, sy), it.get("text", "")))
-            else:
-                if len(xy) == 1:
-                    xy.append(xy[0])
-                for a, b in zip(xy, xy[1:]):
-                    self.anim_queue.append(("seg", a, b, color, width))
+            width = max(1.0, float(it["width"]))
+            if it["kind"] == "text":
+                self.jobs.append(("text", tag, xy[0], self.safe_color(it["color"]), width * sy, it["text"]))
+                continue
+            if len(xy) == 1:
+                xy.append(xy[0])
+            for a, b in zip(xy, xy[1:]):
+                self.jobs.append(("line", tag, a, b, self.safe_color(it["color"]), width))
+        if done:
+            self.jobs.append(("done", done))
         self.strokes.append(tag)  # one undo removes the whole AI drawing
-        if msg:
-            self.flash(msg, 3500)
-        self.animate()
+        if not self.animating:
+            self.animating = True
+            self.animate()
+
+    def safe_color(self, color):
+        try:
+            self.root.winfo_rgb(color)
+            return color
+        except tk.TclError:
+            return "#ff3b30"
 
     def animate(self):
         for _ in range(6):  # segments per frame -> drawing speed
-            if not self.anim_queue:
-                self.busy = False
+            if not self.jobs:
+                self.animating = False
                 return
-            job = self.anim_queue.pop(0)
-            if job[0] == "seg":
-                _, a, b, color, width = job
+            kind, *job = self.jobs.pop(0)
+            if kind == "line":
+                tag, a, b, color, width = job
                 self.surface.create_line(*a, *b, fill=color, width=width,
-                                         capstyle="round", joinstyle="round", tags=self.anim_tag)
+                                         capstyle="round", joinstyle="round", tags=tag)
+            elif kind == "text":
+                tag, p, color, size, text = job
+                self.surface.create_text(*p, text=text, fill=color, tags=tag,
+                                         font=("Segoe UI", -max(10, int(size)), "bold"))
             else:
-                _, p, color, size, text = job
-                self.surface.create_text(*p, text=text, fill=color, tags=self.anim_tag,
-                                         font=("Segoe UI", max(8, int(size)), "bold"))
+                job[0].set()
         self.root.after(12, self.animate)
 
 
 DEMO = [
-    {"kind": "line", "color": "#ffcc00", "width": 6,
+    {"kind": "line", "color": "#ffcc00", "width": 6, "text": "",
      "points": sum(([500 + 150 * math.cos(t / 20 * math.tau), 400 + 150 * math.sin(t / 20 * math.tau)]
                     for t in range(21)), [])},
-    {"kind": "line", "color": "#ffffff", "width": 8, "points": [450, 360, 452, 362]},
-    {"kind": "line", "color": "#ffffff", "width": 8, "points": [550, 360, 552, 362]},
-    {"kind": "line", "color": "#ff3b30", "width": 5,
+    {"kind": "line", "color": "#ffffff", "width": 8, "points": [450, 360, 452, 362], "text": ""},
+    {"kind": "line", "color": "#ffffff", "width": 8, "points": [550, 360, 552, 362], "text": ""},
+    {"kind": "line", "color": "#ff3b30", "width": 5, "text": "",
      "points": sum(([500 + 80 * math.cos(t / 10 * math.pi), 420 + 60 * math.sin(t / 10 * math.pi)]
                     for t in range(11)), [])},
-    {"kind": "text", "color": "#32ade6", "width": 28, "points": [500, 600], "text": "hello!"},
+    {"kind": "text", "color": "#32ade6", "width": 37, "points": [500, 600], "text": "hello!"},
 ]
 
 if __name__ == "__main__":
     app = Ghost()
     if "--demo" in sys.argv:  # draws a sample without calling the API
-        app.root.after(500, lambda: app.start_drawing("demo smiley", DEMO))
+        app.root.after(500, lambda: app.start_drawing(DEMO))
     app.run()
