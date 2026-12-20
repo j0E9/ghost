@@ -80,25 +80,31 @@ def virtual_screen():
             user32.GetSystemMetrics(78), user32.GetSystemMetrics(79))
 
 
-def hotkey_thread(out_q, stop_evt):
-    keys = {1: ord("D"), 2: ord("Z"), 3: ord("C"), 4: ord("Q"), 5: ord("A")}
-    names = {1: "toggle", 2: "undo", 3: "clear", 4: "quit", 5: "ask"}
-    for i, vk in keys.items():
-        if not user32.RegisterHotKey(None, i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk):
-            out_q.put(("warn", f"Ctrl+Alt+{chr(vk)} is taken by another app"))
+def hotkey_thread(out_q, stop_evt, hotkeys):
+    for i, (letter, name) in enumerate(hotkeys.items(), 1):
+        if not user32.RegisterHotKey(None, i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, ord(letter)):
+            out_q.put(("warn", f"Ctrl+Alt+{letter} is taken by another app"))
+            out_q.put(("hotkey_taken", name))
+    names = dict(enumerate(hotkeys.values(), 1))
     msg = wintypes.MSG()
     while not stop_evt.is_set() and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
         if msg.message == WM_HOTKEY:
             out_q.put((names.get(msg.wParam, ""), None))
-    for i in keys:
+    for i in names:
         user32.UnregisterHotKey(None, i)
 
 
 # ---- App -----------------------------------------------------------------
 class ScreenDraw:
+    HOTKEYS = {"D": "toggle", "Z": "undo", "C": "clear", "Q": "quit"}
+
     def __init__(self):
         self.x0, self.y0, self.w, self.h = virtual_screen()
         geo = f"{self.w}x{self.h}+{self.x0}+{self.y0}"
+
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        in_use = user32.GetForegroundWindow()
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -124,6 +130,8 @@ class ScreenDraw:
         self.catch.attributes("-alpha", 0.01)
         add_exstyle(self.catch, WS_EX_TOOLWINDOW)
         self.catch.withdraw()
+        if in_use:  # creating the layers took the keyboard; give it back
+            user32.SetForegroundWindow(in_use)
 
         self.color_i = 0
         self.size = 5
@@ -144,7 +152,7 @@ class ScreenDraw:
 
         self.q = queue.Queue()
         self.stop = threading.Event()
-        self.hk = threading.Thread(target=hotkey_thread, args=(self.q, self.stop), daemon=True)
+        self.hk = threading.Thread(target=hotkey_thread, args=(self.q, self.stop, self.HOTKEYS), daemon=True)
         self.hk.start()
         self.root.after(30, self.poll)
 
