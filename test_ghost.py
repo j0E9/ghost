@@ -11,6 +11,7 @@ from unittest import mock
 import agent
 import commands
 import control
+import system
 from control import Desktop, Stopped
 from voice import Segmenter, interpret
 
@@ -36,22 +37,31 @@ class FakeClient:
 class GhostTest(unittest.TestCase):
     def setUp(self):
         self.sent = []
+        shifted = '~!@#$%^&*()_+{}|:"<>?'
         for target, value in {
-            "_send": lambda *i: self.sent.extend(i),
+            "key": lambda name, down: self.sent.append((name, down)),
+            "char": lambda c: self.sent.append((c, "typed")),
+            "button": lambda name, down, clicks=1: self.sent.append((name, down)),
+            "wheel": lambda direction: self.sent.append((direction, "wheel")),
+            "media": lambda action: self.sent.append((action, "media")),
+            "set_cursor": lambda x, y: None,
+            "cursor": lambda: (5, 5),
+            "pin": lambda x, y: None,
+            "unpin": lambda: None,
+            "foreground": lambda: 1,
+            "window_at": lambda x, y: 1,
+            "window_pid": lambda window: 0,
+            "needs_shift": lambda c: c in shifted if " " < c <= "~" else None,
             "monitors": lambda: [(1, 0, 0, 1920, 1080), (2, 1920, 0, 3840, 2160)],
-            "window_exe": lambda hwnd: self.exe,
+            "window_exe": lambda window: self.exe,
         }.items():
-            p = mock.patch.object(control, target, value)
+            p = mock.patch.object(system, target, value)
             p.start()
-            self.addCleanup(p.stop)
-        for target in ("SetCursorPos", "ClipCursor"):
-            p = mock.patch.object(control.user32, target, mock.Mock(return_value=1))
-            setattr(self, target, p.start())
             self.addCleanup(p.stop)
         p = mock.patch.object(Desktop, "_grab", lambda *a: {"type": "image"})
         p.start()
         self.addCleanup(p.stop)
-        self.exe = "notepad.exe"
+        self.exe = "notepad"
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop)
         self.ui = mock.Mock()
@@ -69,7 +79,7 @@ class GhostTest(unittest.TestCase):
         first, last = self.results()
         self.assertEqual(first["toolset_name"], "computer")
         self.assertEqual(last["content"][-1]["type"], "image")
-        self.assertEqual(len(self.sent), 2 + 4)
+        self.assertEqual(self.sent, [("left", True), ("left", False), ("h", "typed"), ("i", "typed")])
 
     def test_failure_halts_the_rest_of_the_batch(self):
         self.run_agent([call("left_click", {"coordinate": [9999, 5]}), call("type", {"text": "no"})], "ok")
@@ -79,23 +89,23 @@ class GhostTest(unittest.TestCase):
         self.assertEqual(self.sent, [])
 
     def test_sensitive_window_needs_approval_once(self):
-        self.exe = "powershell.exe"
+        self.exe = min(system.SENSITIVE)
         self.ui.approve.return_value = True
         self.run_agent([call("type", {"text": "a"}), call("type", {"text": "b"})], "ok")
         self.ui.approve.assert_called_once()
-        self.assertEqual(len(self.sent), 4)
+        self.assertEqual(len(self.sent), 2)
 
     def test_no_means_no(self):
-        self.exe = "powershell.exe"
+        self.exe = min(system.SENSITIVE)
         self.ui.approve.return_value = False
         self.run_agent([call("type", {"text": "a"}), call("key", {"text": "Return"})], "ok")
         self.assertEqual(self.sent, [])
         self.assertIn("said no", self.results()[0]["content"])
 
     def test_risky_shortcuts_ask_every_time(self):
+        risky = "cmd+BackSpace" if system.OS == "macOS" else "shift+Delete"
         self.ui.approve.return_value = True
-        self.run_agent([call("key", {"text": "shift+Delete"}), call("key", {"text": "super+r"}),
-                        call("key", {"text": "shift+Delete"})], "ok")
+        self.run_agent([call("key", {"text": keys}) for keys in (risky, risky, "Return", risky)], "ok")
         self.assertEqual(self.ui.approve.call_count, 3)
 
     def test_denied_permission_blocks_later_actions(self):
@@ -107,14 +117,13 @@ class GhostTest(unittest.TestCase):
         self.ui.status.side_effect = lambda t: self.stop.set() if t == "Typing" else None
         with self.assertRaises(Stopped):
             self.run_agent([call("left_mouse_down"), call("type", {"text": "x"})], "ok")
-        self.assertEqual([i.mi.dwFlags for i in self.sent], [0x2, 0x4])
+        self.assertEqual(self.sent, [("left", True), ("left", False)])
 
     def test_stop_mid_sentence_and_keys_released(self):
-        with self.assertRaises(Stopped), control.Held([0x10]):
+        with self.assertRaises(Stopped), control.Held(["shift"]):
             self.stop.set()
             self.desktop._type("hello")
-        self.assertEqual(len(self.sent), 2)
-        self.assertTrue(self.sent[1].ki.dwFlags & control.KEYUP)
+        self.assertEqual(self.sent, [("shift", True), ("shift", False)])
 
     def test_monitor_scaling(self):
         self.desktop.select_monitor(1)
@@ -127,7 +136,7 @@ class GhostTest(unittest.TestCase):
     def test_read_text_gives_clickable_positions(self):
         self.desktop.select_monitor(1)  # 3840x2160, shown to Claude at a smaller size
         lines = [control.reader.Line("Save", 1920, 1080)]
-        with mock.patch.object(control, "grab", lambda bbox: bbox), \
+        with mock.patch.object(control, "grab", lambda bbox: mock.Mock(width=3840, height=2160)), \
                 mock.patch.object(control.reader, "read", lambda image: lines):
             text = self.desktop.read_text([])
         x, y = map(int, text[1:text.index(")")].split(","))
@@ -151,9 +160,9 @@ class GhostTest(unittest.TestCase):
         self.assertEqual(self.sent, [])
 
     def test_keys(self):
-        self.assertEqual(control.parse_keys("ctrl+shift+Escape"), [0x11, 0x10, 0x1B])
-        self.assertEqual(control.parse_keys("F5"), [0x74])
-        self.assertIn(0x11, control.parse_keys("ctrl++"))
+        self.assertEqual(control.parse_keys("ctrl+shift+Escape"), ["ctrl", "shift", "esc"])
+        self.assertEqual(control.parse_keys("F5"), ["f5"])
+        self.assertEqual(control.parse_keys("ctrl++"), ["ctrl", "shift", "+"])
         for bad in ("ctrl+alt+x", "nonsense"):
             with self.assertRaises(ValueError):
                 control.parse_keys(bad)
@@ -163,13 +172,26 @@ class GhostTest(unittest.TestCase):
         self.assertEqual(control.find_app("notepad", apps), "Notepad")
         self.assertEqual(control.find_app("word", apps), "Word")
         with mock.patch.object(control, "installed_apps", lambda: apps), \
-                mock.patch.object(control.subprocess, "Popen") as popen, \
+                mock.patch.object(system, "launch") as launch, \
                 mock.patch.object(control.webbrowser, "open") as web:
             for bad in ("cmd /c del x", "C:\\x.exe", "file:///C:/x", "javascript:1"):
                 with self.assertRaises(ValueError):
                     control.open_target(bad)
-            popen.assert_not_called()
+            launch.assert_not_called()
             web.assert_not_called()
+
+    def test_screenshots_leave_out_the_dock(self):
+        from PIL import Image
+        with mock.patch.object(system, "grab", lambda bbox: Image.new("RGB", (200, 200), "red")), \
+                mock.patch.object(control, "covered", lambda: (150, 150, 300, 300)):
+            image = control.grab((100, 100, 200, 200))  # twice as many pixels as points
+        self.assertEqual(image.getpixel((90, 90)), (255, 0, 0))
+        self.assertEqual(image.getpixel((110, 110)), (128, 128, 128))
+
+    def test_every_system_shortcut_is_valid(self):
+        for keys in [*system.SHORTCUTS.values(), system.SWITCH, *commands.SHORTCUTS.values()]:
+            with self.subTest(keys=keys):
+                self.assertTrue(control.parse_keys(keys))
 
     # -- built-in commands --
     def run_command(self, text):
@@ -178,10 +200,10 @@ class GhostTest(unittest.TestCase):
 
     def test_command_types_without_claude(self):
         self.assertEqual(self.run_command("type hi"), "Typed")
-        self.assertEqual(len(self.sent), 4)
+        self.assertEqual(len(self.sent), 2)
 
     def test_command_asks_before_a_sensitive_window(self):
-        self.exe = "powershell.exe"
+        self.exe = min(system.SENSITIVE)
         self.ui.approve.return_value = False
         for text in ("type hi", "press enter", "close this window"):
             with self.subTest(text=text), self.assertRaises(PermissionError):
@@ -221,10 +243,11 @@ class ParseTest(unittest.TestCase):
             ("Press Enter", "key", ("enter", 1)),
             ("press control shift T", "key", ("ctrl+shift+t", 1)),
             ("press Ctrl+S", "key", ("ctrl+s", 1)),
+            ("press command S", "key", ("cmd+s", 1)),
             ("press the down arrow key twice", "key", ("down", 2)),
             ("press tab 3 times", "key", ("tab", 3)),
-            ("copy that", "key", ("ctrl+c", 1)),
-            ("scroll to the bottom", "key", ("ctrl+end", 1)),
+            ("copy that", "shortcut", "ctrl+c"),
+            ("scroll to the bottom", "shortcut", "ctrl+end"),
             ("type Hello, World", "type", "Hello, World"),
             ('type "a poem"', "type", "a poem"),
             ("type exactly the end", "type", "the end"),

@@ -1,0 +1,63 @@
+name: Tests
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Windows, os: windows-latest}
+          - {name: macOS 14, os: macos-14}
+          - {name: macOS 15, os: macos-15}
+          - {name: Linux, os: ubuntu-latest, compositor: picom}
+          - {name: Linux without a compositor, os: ubuntu-latest}
+    env:
+      GHOST_PICTURES: ${{ github.workspace }}/pictures
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Linux desktop
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb openbox picom xterm tesseract-ocr libportaudio2 fonts-dejavu-core
+      - run: python -m pip install -q -r requirements.txt
+      - name: Unit tests
+        run: python -m unittest -v test_ghost
+      - name: Whole app on a real desktop
+        if: runner.os != 'Linux'
+        env: {GHOST_DESKTOP: "1"}
+        shell: bash
+        run: mkdir -p pictures && python -m unittest -v test_desktop
+      - name: Whole app on a virtual desktop
+        if: runner.os == 'Linux'
+        env: {GHOST_DESKTOP: "1"}
+        run: |
+          mkdir -p pictures
+          xvfb-run -a -s "-screen 0 1600x900x24" bash -c '
+            openbox & sleep 1
+            [ -z "${{ matrix.compositor }}" ] || { picom --backend xrender & sleep 2; }
+            python -m unittest -v test_desktop'
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures ${{ matrix.name }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7

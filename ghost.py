@@ -1,5 +1,5 @@
 """
-Ghost - an invisible AI assistant that lives on your Windows desktop.
+Ghost - an invisible AI assistant that lives on your desktop (Windows, macOS, Linux).
 
 No app window: just a small logo docked at the bottom of the screen. Ask for something
 and Ghost looks at your screen and does it: draws, opens apps, clicks, types.
@@ -10,7 +10,7 @@ Say "Hey Ghost" and what you want, or press Ctrl+Alt+A or click the logo and typ
     "what is on my screen?"
 Simple ones such as "open Notepad", "scroll down" or "volume up" run without Claude (commands.py).
 
-Hotkeys:
+Hotkeys (on a Mac, Alt is the Option key):
   Ctrl+Alt+A   ask Ghost
   Ctrl+Alt+X   STOP whatever Ghost is doing
   Ctrl+Alt+M   microphone on / off
@@ -30,6 +30,7 @@ import tkinter as tk
 
 import commands
 import control
+import system
 from agent import Agent
 from control import Desktop, Stopped
 from dock import ASKING, BODY, DIM, TEXT, Dock, button
@@ -103,14 +104,14 @@ class Task:
     def approve(self, question):
         if len(question) > 300:  # it must fit on the card in full
             raise ValueError("Ask in one short sentence (under 300 characters)")
-        window, (x, y) = control.user32.GetForegroundWindow(), control.cursor_position()
+        window, (x, y) = system.foreground(), system.cursor()
         answered, answer = threading.Event(), []
         self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()))
         self.wait_for(answered)
         # Put focus and mouse back where they were before the user clicked.
-        control.user32.SetCursorPos(x, y)
-        if control.user32.GetForegroundWindow() != window:
-            control.user32.SetForegroundWindow(window)
+        system.set_cursor(x, y)
+        if system.foreground() != window:
+            system.focus(window)
         self.desktop.sleep(0.2)
         return answer[0]
 
@@ -185,7 +186,7 @@ class Ghost(ScreenDraw):
         if state == "on":
             self.flash('I\'m listening. Say "Hey Ghost" and what you need', 4000)
         else:
-            self.flash(f"{message}. Ctrl+Alt+A still works.", 8000)
+            self.flash(f"{message}. {system.CHORD}+A still works.", 8000)
 
     def toggle_mic(self):
         if self.ears.running:
@@ -193,7 +194,7 @@ class Ghost(ScreenDraw):
             if self.dock.kind == "listening":
                 self.dock.rest()
             if not self.task and self.dock.kind != "prompt":
-                self.flash("Microphone off. Ctrl+Alt+M turns it back on", 3000)
+                self.flash(f"Microphone off. {system.CHORD}+M turns it back on", 3000)
         else:
             self.ears.start()
 
@@ -254,8 +255,8 @@ class Ghost(ScreenDraw):
         super().quit()
 
     # ---- what the dock turns into ----
-    def label(self, parent, text, size=11, color=TEXT, font="Segoe UI"):
-        return tk.Label(parent, text=text, bg=BODY, fg=color, font=(font, size), bd=0,
+    def label(self, parent, text, size=11, color=TEXT, bold=False):
+        return tk.Label(parent, text=text, bg=BODY, fg=color, font=system.font(size, bold), bd=0,
                         wraplength=self.dock.px(460), justify="left")
 
     def flash(self, text, ms=2000):
@@ -271,8 +272,8 @@ class Ghost(ScreenDraw):
             row = tk.Frame(f, bg=BODY, width=self.dock.px(330), height=self.dock.px(24))
             row.pack_propagate(False)  # fixed size, so the dock holds still between steps
             row.pack()
-            self.label(row, "Ctrl+Alt+X to stop", 9, DIM).pack(side="right")
-            self.status_text = tk.Label(row, text=text, bg=BODY, fg=TEXT, font=("Segoe UI", 11), anchor="w")
+            self.label(row, system.CHORD + "+X to stop", 9, DIM).pack(side="right")
+            self.status_text = tk.Label(row, text=text, bg=BODY, fg=TEXT, font=system.font(11), anchor="w")
             self.status_text.pack(side="left", fill="x", expand=True)
         self.dock.show("status", build)
 
@@ -288,7 +289,7 @@ class Ghost(ScreenDraw):
         self.refuse = lambda: choose(False)
 
         def build(f):
-            self.label(f, "Is this okay?", 9, "#ffc861", "Segoe UI Semibold").pack(anchor="w")
+            self.label(f, "Is this okay?", 9, "#ffc861", bold=True).pack(anchor="w")
             self.label(f, question, 12).pack(anchor="w", pady=(2, 12))
             row = tk.Frame(f, bg=BODY)
             row.pack(anchor="e")
@@ -305,11 +306,11 @@ class Ghost(ScreenDraw):
         if self.task:
             return False  # the dock is already showing what Ghost is doing
         if not self.can_stop:
-            self.flash("Another app is using Ctrl+Alt+X, my stop key, so I won't take control. "
-                       "Close that app and restart me.", 8000)
+            self.flash(system.cannot_control() or f"Another app is using {system.CHORD}+X, my stop key, so I "
+                       "won't take control. Close that app and restart me.", 8000)
             return False
         if self.dock.kind != "prompt":
-            self.user_window = control.user32.GetForegroundWindow()
+            self.user_window = system.foreground()
             self.monitor = control.active_monitor()
             self.dock.set_monitor(self.monitor)
         self.set_mode(False)
@@ -327,13 +328,13 @@ class Ghost(ScreenDraw):
             row = tk.Frame(f, bg=BODY, width=px(520), height=px(34))
             row.pack_propagate(False)
             row.pack()
-            self.label(row, "Win+H to speak", 9, DIM).pack(side="right", padx=(10, 0))
-            entry = self.entry = tk.Entry(row, font=("Segoe UI", 14), bg=BODY, fg=TEXT, bd=0,
+            self.label(row, system.DICTATION or "Enter to send", 9, DIM).pack(side="right", padx=(10, 0))
+            entry = self.entry = tk.Entry(row, font=system.font(14), bg=BODY, fg=TEXT, bd=0,
                                           insertbackground="#6ef0ff", insertwidth=2, relief="flat",
                                           highlightthickness=0, selectbackground="#7c5cff")
             entry.pack(side="left", fill="both", expand=True)
             hint = tk.Label(entry, text="What can I do for you?", bg=BODY, fg=DIM,
-                            font=("Segoe UI", 14), bd=0, cursor="xterm")
+                            font=system.font(14), bd=0, cursor="xterm")
             hint.place(x=3, rely=.5, anchor="w")
             hint.bind("<Button-1>", lambda e: entry.focus_set())
             typed = entry.typed = tk.StringVar(entry)
@@ -351,7 +352,7 @@ class Ghost(ScreenDraw):
         if self.dock.kind == "prompt":
             self.dock.rest()
             if self.user_window:  # back to the app the user was in
-                control.user32.SetForegroundWindow(self.user_window)
+                system.focus(self.user_window)
 
     def submit(self, text, spoken=False):
         text = text.strip()
@@ -359,12 +360,16 @@ class Ghost(ScreenDraw):
         if not text:
             return
         command = commands.parse(text, spoken)
+        problem = system.cannot_control()
+        if problem and not (command and command.name in commands.HARMLESS):
+            self.flash(problem + '. Say "help" for what I can do.', 10000)
+            return
         self.task = Task(self, text, self.monitor, command)
         if spoken:
             # Show what was heard for a moment, in time to stop a misheard request.
             def build(f):
                 self.label(f, f"\u201c{text}\u201d", 12).pack(anchor="w")
-                self.label(f, 'Say "stop" or press Ctrl+Alt+X to cancel', 9, DIM).pack(anchor="w")
+                self.label(f, f'Say "stop" or press {system.CHORD}+X to cancel', 9, DIM).pack(anchor="w")
             self.dock.show("heard", build)
         else:
             self.show_status("On it" if command else "Thinking")
@@ -420,7 +425,7 @@ class Ghost(ScreenDraw):
             elif kind == "text":
                 tag, p, color, size, text = job
                 self.surface.create_text(*p, text=text, fill=color, tags=tag,
-                                         font=("Segoe UI", -max(10, int(size)), "bold"))
+                                         font=(system.font(10)[0], -max(10, int(size)), "bold"))
             else:
                 job[0].set()
         self.root.after(12, self.animate)
