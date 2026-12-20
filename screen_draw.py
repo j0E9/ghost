@@ -1,5 +1,5 @@
 """
-screen_draw.py - draw directly on top of your Windows screen.
+screen_draw.py - Ghost's on-screen overlay layer (also runs alone for mouse drawing).
 
 No whiteboard / no visible window: strokes float over whatever apps are open.
 How it works:
@@ -257,7 +257,7 @@ class ScreenDraw:
         self.root.after(30, self.poll)
 
     def on_command(self, cmd, arg):
-        """Hook for subclasses (e.g. ai_draw.py) to handle extra commands."""
+        """Hook for subclasses (e.g. ghost.py) to handle extra commands."""
 
     def quit(self):
         self.stop.set()

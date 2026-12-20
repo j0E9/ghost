@@ -1,5 +1,8 @@
 """
-ai_draw.py - tell Claude what to draw, and it draws it on your screen.
+Ghost - an invisible AI assistant that lives on your Windows desktop.
+
+No app window, no interface: Ghost sits in the background, listens for what you
+ask, sees your screen, and acts on it. Its first skill is drawing on the screen.
 
 Press Ctrl+Alt+A, type (or press Win+H and SAY) something like:
     "draw a cat in the middle"
@@ -133,14 +136,14 @@ def ask_claude(request, png_bytes, img_w, img_h):
     return data.get("message", ""), data.get("items", [])
 
 
-class AIDraw(ScreenDraw):
+class Ghost(ScreenDraw):
     def __init__(self):
         super().__init__()
         self.busy = False
         self.anim_queue = []
         self.anim_tag = None
         self.prompt_win = None
-        self.flash("AI Draw ready - press Ctrl+Alt+A and tell me what to draw", 4000)
+        self.flash("Ghost is ready - press Ctrl+Alt+A and tell me what you need", 4000)
 
     # ---- prompt box ----
     def on_command(self, cmd, arg):
@@ -159,7 +162,7 @@ class AIDraw(ScreenDraw):
         win.configure(bg="#222222", highlightbackground="#32ade6", highlightthickness=2)
         W, H = 640, 92
         win.geometry(f"{W}x{H}+{self.x0 + (self.w - W) // 2}+{self.y0 + self.h - H - 120}")
-        tk.Label(win, text="What should I draw?   (Win+H to speak  ·  Enter to draw  ·  Esc to cancel)",
+        tk.Label(win, text="What can I do?   (Win+H to speak  ·  Enter to send  ·  Esc to cancel)",
                  bg="#222222", fg="#bbbbbb", font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(10, 4))
         entry = tk.Entry(win, font=("Segoe UI", 14), bg="#111111", fg="white",
                          insertbackground="white", relief="flat")
@@ -277,7 +280,7 @@ DEMO = [
 ]
 
 if __name__ == "__main__":
-    app = AIDraw()
+    app = Ghost()
     if "--demo" in sys.argv:  # draws a sample without calling the API
         app.root.after(500, lambda: app.start_drawing("demo smiley", DEMO))
     app.run()
