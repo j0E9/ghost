@@ -24,16 +24,38 @@ def check(label):
     system.char("x"); run(.4); system.key("k", True); system.key("k", False); run(.4)
 p = subprocess.Popen([sys.executable, "-c", T]); time.sleep(3)
 check("1 nothing")
-q = queue.Queue(); h = system.Hotkeys(q, {"X": "stop"}); check("2 hotkeys")
-h.stop(); check("3 hotkeys stopped")
-root = tk.Tk(); root.withdraw(); check("4 tk")
-system.prepare(root); check("5 prepare")
-system.focus((p.pid, 0)); check("6 focus target")
-ink = system.make_ink(root, *system.virtual_screen()); check("7 ink")
-c = tk.Toplevel(root); system.float_window(c, focusable=True); check("8 catch")
-system.focus((p.pid, 0)); check("9 focus target")
-s = system.Surface(root, 200, 100, *[lambda e: None] * 3); check("10 surface")
-n = tk.Toplevel(root); system.float_window(n); tk.Label(n, text="hi").pack(); n.deiconify(); system.style_window(n, through=True); check("11 note")
-system.focus((p.pid, 0)); check("12 focus target")
-h = system.Hotkeys(q, {"X": "stop"}); check("13 hotkeys again")
+
+import objc
+root = tk.Tk(); root.withdraw(); system.prepare(root); check("0 base")
+print("tk", root.tk.call("info", "patchlevel"), type(AppKit.NSApplication.sharedApplication()), flush=True)
+app = AppKit.NSApplication.sharedApplication()
+def front():
+    run(.4); f = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication(); return "GHOST" if f.processIdentifier() == os.getpid() else "target"
+def back(): run(.2); system.focus((p.pid, 0)); run(.5)
+def steps(name, before=lambda: None, after=lambda: None):
+    print("==", name, flush=True)
+    back(); before()
+    n = tk.Toplevel(root); print("toplevel", front(), flush=True); back()
+    system.float_window(n); print("float", front(), flush=True); back()
+    tk.Label(n, text="hi").pack(); n.geometry("+300+300"); n.update_idletasks(); print("build", front(), flush=True); back()
+    n.deiconify(); print("deiconify", front(), flush=True); back()
+    n.attributes("-topmost", True); n.attributes("-alpha", .9); print("attributes", front(), flush=True); back()
+    n.lift(); print("lift", front(), flush=True); back()
+    n.geometry("+310+300"); n.update_idletasks(); print("move", front(), flush=True); back()
+    print("visible", [bool(w.isVisible()) for w in app.windows()], "occlusion", [w.occlusionState() for w in app.windows()], flush=True)
+    n.destroy(); print("destroy", front(), flush=True); back()
+    after()
+steps("as it is")
+steps("prohibited", lambda: app.setActivationPolicy_(2), lambda: app.setActivationPolicy_(1))
+allowed = [False]
+cls = type(app); calls = []
+orig = cls.instanceMethodForSelector_(b"activateIgnoringOtherApps:")
+def activateIgnoringOtherApps_(self, flag):
+    calls.append(flag)
+    if allowed[0]:
+        AppKit.NSRunningApplication.currentApplication().activateWithOptions_(2)
+try:
+    objc.classAddMethods(cls, [activateIgnoringOtherApps_])
+    steps("guarded"); print("calls", len(calls), flush=True)
+except Exception as e: print("guard failed", repr(e), flush=True)
 p.kill()
