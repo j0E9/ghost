@@ -522,11 +522,14 @@ def style_window(win, through=False, focusable=False):
     win.update_idletasks()
     for window in AppKit.NSApplication.sharedApplication().windows():
         if window.title() == name:
-            window.setIgnoresMouseEvents_(through)
+            # A click on a Tk window makes its app half active, and then macOS may hand the
+            # keyboard to a third app. The dock underneath takes the clicks and passes them on.
+            window.setIgnoresMouseEvents_(not focusable)
             window.setSharingType_(0)  # leave it out of screenshots
             window.setCollectionBehavior_(EVERYWHERE)
             window.setLevel_(LEVEL + 1)
             window.setHasShadow_(False)
+    Surface.buttons = None if through or focusable else win
     _may_activate(focusable)
 
 
@@ -542,9 +545,17 @@ def make_glass(press, drag, release, cancel):
     return None  # a nearly invisible Tk window does the job
 
 
+class GhostPanel(AppKit.NSPanel):
+    """Can be clicked without taking anything away from the user's app."""
+
+    def canBecomeKeyWindow(self):
+        return False
+
+
 def _clear_window(x, y, w, h, view):
-    window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-        NSMakeRect(x, _flip(y + h), w, h), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False)
+    window = GhostPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+        NSMakeRect(x, _flip(y + h), w, h), AppKit.NSWindowStyleMaskNonactivatingPanel,
+        AppKit.NSBackingStoreBuffered, False)
     window.setReleasedWhenClosed_(False)
     window.setOpaque_(False)
     window.setBackgroundColor_(AppKit.NSColor.clearColor())
@@ -676,6 +687,7 @@ class Surface:
     """The dock's window."""
 
     hidden_from_capture = HIDES
+    buttons = None  # the Tk window on the dock whose widgets can be clicked
 
     def __init__(self, root, w, h, press, drag, release):
         self.size = w, h
@@ -696,10 +708,25 @@ class Surface:
         """Called on every animation step, with whether the mouse is over the body."""
         waiting, self.view.waiting = self.view.waiting, []
         for kind, event in waiting:
-            self.handlers[kind](event)
+            widget = self.widget_at(event.x_root, event.y_root)
+            if not widget:
+                self.handlers[kind](event)
+            elif kind != 1:
+                widget.event_generate("<ButtonPress-1>" if kind == 0 else "<ButtonRelease-1>",
+                                      x=event.x_root - widget.winfo_rootx(), y=event.y_root - widget.winfo_rooty())
         # Take clicks only on the body, never on the empty part around it.
         if not Quartz.CGEventSourceButtonState(Quartz.kCGEventSourceStateCombinedSessionState, 0):
             self.win.setIgnoresMouseEvents_(self.passing or not inside)
+
+    def widget_at(self, x, y):
+        """The innermost Tk widget at this place on the screen, if the dock shows buttons."""
+        found, inside = None, [Surface.buttons]
+        while inside:
+            widget = inside.pop()
+            if (widget and widget.winfo_exists() and 0 <= x - widget.winfo_rootx() < widget.winfo_width()
+                    and 0 <= y - widget.winfo_rooty() < widget.winfo_height()):
+                found, inside = widget, list(widget.winfo_children())
+        return found
 
     def lift(self):
         self.win.orderFrontRegardless()
