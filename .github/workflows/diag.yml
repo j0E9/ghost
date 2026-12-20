@@ -9,10 +9,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
-      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -y -q xvfb openbox xfwm4 marco dbus-x11 >/dev/null && python -m pip install -q -r requirements.txt
+      - run: sudo apt-get update -q >/dev/null && sudo apt-get install -y -q xvfb openbox xcompmgr xfwm4 dbus-x11 >/dev/null && python -m pip install -q -r requirements.txt
       - run: |
           echo Run python diag.py
           go() { echo "=== $1 / $2 $3"; timeout 60 xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session bash -c "$1 & sleep $2; python diag.py $3" 2>&1 | grep -v "dbind\|dbus\|xfconfd\|^$" | cut -c1-300 || true; }
           go "xfwm4 --compositor=on" 3 normal
           go "xfwm4 --compositor=on" 10 normal
-          go "xfwm4 --compositor=on" 10 cut
+          go "(sleep 5; xfwm4 --compositor=on)" 0 late
+          go "(openbox & sleep 5; xcompmgr)" 0 late-xcompmgr

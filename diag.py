@@ -25,6 +25,14 @@ app.surface.create_line(300, 600, 500, 600, fill="#ff00ff", width=12); run(.6)
 print("line", system.grab((400, 600, 402, 602)).getpixel((0, 0)), flush=True)
 app.surface.create_line(300, 640, 500, 640, fill="#ff00ff", width=12); run(.6)
 print("line 2", system.grab((400, 640, 402, 642)).getpixel((0, 0)), flush=True)
+T = "import tkinter as tk\nr=tk.Tk(); r.geometry('700x420+120+90'); r.configure(bg='white'); r.after(300, lambda: (r.lift(), r.focus_force())); r.mainloop()"
+subprocess.Popen([sys.executable, "-c", T]); run(3); d.last_frame = None; run(.3)
+def stack(): return [(hex(w.id), w.get_geometry().width, w.get_geometry().depth) for w in linux._root().query_tree().children if w.get_attributes().map_state == 2]
+def three(label):
+    app.surface.create_line(300, 300, 500, 300, fill="#ff00ff", width=12); run(.5)
+    print(label, "dock", look(), "line", system.grab((400, 640, 402, 642)).getpixel((0, 0)), "line on window", system.grab((400, 300, 402, 302)).getpixel((0, 0)), "composited now", linux._composited(), flush=True)
+three("after a window opened"); print(stack(), "dock", hex(d.surface.layer.win.id), "ink", hex(app.ink.layer.win.id), flush=True)
+app.ink.lift(); d.lift(); run(.5); three("lifted")
 l = d.surface.layer
 l.win.unmap(); l.d.sync(); run(.3); l.win.map(); l.d.sync(); d.last_frame = None; run(.6); print("dock mapped again", look(), flush=True)
 os._exit(0)
