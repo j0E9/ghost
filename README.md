@@ -23,9 +23,22 @@ games, and never appears in the screenshots Ghost takes.
   sketches the answer stroke by stroke on a transparent, click-through overlay.
 - **Let you draw too.** A built-in pen for drawing over anything with the mouse.
 
-## Where it's going
+## Talking to Ghost
 
-Always-on voice, so you can just talk to Ghost without pressing a key first.
+Say **"Hey Ghost"** and what you want in one go: "Hey Ghost, open Notepad". Or say just "Hey
+Ghost", wait for "I'm listening", then speak. Ghost shows what it heard for a moment before
+it starts, so you can stop it if it misheard.
+
+- **"Stop"** stops Ghost while it works, with no wake phrase needed. It takes a second or
+  more to be understood, so Ctrl+Alt+X is faster.
+- **"No"** turns down an approval card. "Yes" has to be clicked, so that a video or another
+  person cannot approve anything.
+- **Ctrl+Alt+M** turns the microphone off and on. The green dot on the logo means it is on.
+- **Private:** speech is turned into text on your PC. Nothing is recorded to disk, and only
+  what you say to Ghost goes to Claude. It understands English.
+
+Anyone in the room, or a video, can say "Hey Ghost" too. Turn the microphone off when that
+matters.
 
 ## Staying in control
 
@@ -46,6 +59,7 @@ Ghost works on your real desktop, so watch it while it works.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe voice.py --download   # speech model, 484 MB, once
 ```
 
 Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHROPIC_API_KEY`.
@@ -63,6 +77,7 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
 |---|---|
 | Ctrl+Alt+A, or click the logo | Talk to Ghost (type, or press Win+H to speak) |
 | Ctrl+Alt+X | **Stop** what Ghost is doing |
+| Ctrl+Alt+M | Microphone on / off |
 | Ctrl+Alt+D | Pen mode: draw with the mouse (1–7 colours, +/- size, Esc to exit) |
 | Ctrl+Alt+Z | Undo |
 | Ctrl+Alt+C | Clear the screen |
@@ -74,6 +89,7 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
 - `dock.py`: the logo and the animated dock.
 - `agent.py`: the AI loop and its instructions.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
+- `voice.py`: the microphone, the wake phrase and speech to text.
 - `test_ghost.py`: tests (`.\.venv\Scripts\python.exe -m unittest`).
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.
 
