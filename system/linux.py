@@ -583,6 +583,18 @@ def float_window(win, focusable=False):
     win.overrideredirect(True)
 
 
+def fade_window(win, opacity):
+    """Show a Tk window this strongly, from 0 (hidden) to 1."""
+    # Some compositors paint half see-through Tk windows black, so it is shown or not.
+    # Hidden means off the screen: an unmapped window cannot have the keyboard.
+    if opacity <= 0:
+        win.home = win.geometry().partition("+")[2]
+        win.geometry("+-9000+-9000")
+    elif getattr(win, "home", None):
+        win.geometry("+" + win.home)
+        win.home = None
+
+
 def style_window(win, through=False, focusable=False):
     """Set up a Tk window as part of Ghost. `through` lets clicks pass."""
     win.update_idletasks()

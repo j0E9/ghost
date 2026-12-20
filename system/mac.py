@@ -475,6 +475,11 @@ def float_window(win, focusable=False):
         win.overrideredirect(True)
 
 
+def fade_window(win, opacity):
+    """Show a Tk window this strongly, from 0 (hidden) to 1."""
+    win.attributes("-alpha", opacity)
+
+
 def style_window(win, through=False, focusable=False):
     """Set up a Tk window as part of Ghost. `through` lets clicks pass."""
     name = f"ghost{win.winfo_id()}"

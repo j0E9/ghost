@@ -231,7 +231,6 @@ class Dock:
         system.float_window(win, focusable=focus)
         win.configure(bg=BODY)
         win.attributes("-topmost", True)
-        win.attributes("-alpha", 0.0)
         frame = tk.Frame(win, bg=BODY)
         frame.pack(fill="both", expand=True)
         build(frame)
@@ -242,6 +241,8 @@ class Dock:
         x0, y0, _, y1 = self.body_box(self.w.target, self.h.target)
         win.geometry(f"{cw}x{ch}+{self.x + int(x0) + self.px(66)}"
                      f"+{self.y + int((y0 + y1 - ch) / 2)}")
+        win.update_idletasks()
+        system.fade_window(win, 0.0)
         win.deiconify()
         system.style_window(win, through=not clickable, focusable=focus)
         # While Ghost works its own clicks must pass straight through the dock.
@@ -299,7 +300,7 @@ class Dock:
             spring.step(dt)
         if self.content and self.fade < 1 and self.w.near(self.px(26)) and self.h.near(self.px(14)):
             self.fade = min(1.0, self.fade + dt * 7)
-            self.content.attributes("-alpha", self.fade)
+            system.fade_window(self.content, self.fade)
 
         blink = 0.0
         if now > self.next_blink:

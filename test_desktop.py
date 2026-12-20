@@ -132,6 +132,16 @@ class DesktopTest(unittest.TestCase):
         return (f" | Ghost active: {app.isActive()}, key window: {app.keyWindow()}, pid {os.getpid()}, "
                 f"front app: {front and front.processIdentifier()}, Tk focus: {self.app.root.focus_get()}")
 
+    def assert_readable(self):
+        """The dock shows its text, not just an empty panel."""
+        if system.OS == "Windows":
+            return  # there it is left out of every screenshot
+        self.show_everything()
+        win = self.dock.content
+        x, y = win.winfo_rootx(), win.winfo_rooty()
+        seen = system.grab((x, y, x + win.winfo_width(), y + win.winfo_height())).convert("L").getextrema()
+        self.assertGreater(seen[1], 150, f"no text in the dock, only {seen}")
+
     def picture(self, name):
         """Keep a screenshot for a person to look at."""
         folder = os.environ.get("GHOST_PICTURES")
@@ -235,6 +245,7 @@ class DesktopTest(unittest.TestCase):
             self.wait(0.02)
         self.wait(0.3)
         self.picture("typebox")
+        self.assert_readable()
         self.assertEqual(self.app.entry.get(), "what time is it", self.more())
         system.key("enter", True)
         system.key("enter", False)
@@ -306,6 +317,7 @@ class DesktopTest(unittest.TestCase):
         self.app.open_question("Send the test message?", answers.append)
         self.wait(1.6)
         self.picture("question")
+        self.assert_readable()
         yes = self.app.yes
         system.set_cursor(yes.winfo_rootx() + yes.winfo_width() // 2, yes.winfo_rooty() + yes.winfo_height() // 2)
         self.wait(0.3)

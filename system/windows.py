@@ -431,6 +431,11 @@ def float_window(win, focusable=False):
     win.overrideredirect(True)
 
 
+def fade_window(win, opacity):
+    """Show a Tk window this strongly, from 0 (hidden) to 1."""
+    win.attributes("-alpha", opacity)
+
+
 def style_window(win, through=False, focusable=False):
     """Keep a Tk window out of the taskbar and of screenshots. `through` lets clicks pass."""
     _style(win, LAYERED | TOOLWINDOW | (TRANSPARENT if through else 0) | (0 if focusable else NOACTIVATE))

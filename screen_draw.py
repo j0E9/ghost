@@ -48,13 +48,16 @@ class ScreenDraw:
         # Layer 1: shows the ink. Transparent + click-through.
         self.ink, self.surface = system.make_ink(self.root, self.x0, self.y0, self.w, self.h)
 
+        self.glass = system.make_glass(self.on_down, self.on_move, self.on_up, lambda: self.set_mode(False))
+
         # Layer 2: almost invisible mouse catcher, only shown in drawing mode.
         self.catch = tk.Toplevel(self.root)
         system.float_window(self.catch, focusable=True)
         self.catch.geometry(f"{self.w}x{self.h}+{self.x0}+{self.y0}")
         self.catch.configure(bg="black", cursor="pencil")
         self.catch.attributes("-topmost", True)
-        self.catch.attributes("-alpha", system.CATCH_ALPHA)
+        if not self.glass:
+            self.catch.attributes("-alpha", system.CATCH_ALPHA)
         if in_use:  # creating the layers took the keyboard; give it back
             system.focus(in_use)
 
@@ -75,7 +78,6 @@ class ScreenDraw:
         c.bind("<Escape>", lambda e: self.set_mode(False))
         c.bind("<Key>", self.on_key)
 
-        self.glass = system.make_glass(self.on_down, self.on_move, self.on_up, lambda: self.set_mode(False))
         self.before_pen = None  # the window to give the keyboard back to
 
         self.q = queue.Queue()
@@ -125,9 +127,9 @@ class ScreenDraw:
         self.hide_hud()
         col = COLORS[self.color_i]
         cx = self.w // 2
-        self.surface.create_rectangle(cx - 190, 10, cx + 190, 44, fill="#222222",
+        self.surface.create_rectangle(cx - 215, 10, cx + 215, 44, fill="#222222",
                                       outline=col, width=2, tags="hud")
-        self.surface.create_oval(cx - 175, 19, cx - 159, 35, fill=col, outline=col, tags="hud")
+        self.surface.create_oval(cx - 202, 19, cx - 186, 35, fill=col, outline=col, tags="hud")
         self.surface.create_text(cx + 10, 27, fill="#eeeeee", font=system.font(10),
                                  text=f"DRAWING  pen {self.size}px   1-7 colour  +/- size  Esc exit",
                                  tags="hud")

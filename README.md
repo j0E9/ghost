@@ -2,16 +2,16 @@
 
 # Ghost
 
-**An invisible AI assistant that lives on your Windows desktop.**
+**An invisible AI assistant that lives on your desktop. For Windows, macOS and Linux.**
 
 Ghost has no app window, just a small logo docked at the bottom of your screen. Click it
-or press Ctrl+Alt+A and it stretches into a type box. It shows what it's doing while it
+or press Ctrl+Alt+A (Control+Option+A on a Mac) and it stretches into a type box. It shows what it's doing while it
 works, turns amber when it needs your OK, then shrinks back to the logo. Tell it what you
 want, by typing or by voice, and it sees your screen and acts on it directly, on top of
 whatever apps you have open.
 
 The resting logo can be dragged along the bottom edge, hides during full-screen videos and
-games, and never appears in the screenshots Ghost takes.
+games, and is kept out of the screenshots Ghost takes.
 
 ## What Ghost can do today
 
@@ -20,7 +20,7 @@ games, and never appears in the screenshots Ghost takes.
   types and uses shortcuts, checking the screen after each step.
 - **Tell you what's on your screen.** "What is on my screen?", "what does this error mean?",
   "copy the phone number on this page". Ghost looks at your monitors and reads the exact
-  words with the text recognition (OCR) built into Windows, which runs on your PC.
+  words with text recognition (OCR) that runs on your own computer.
 - **Draw on your screen.** "Draw a cat", "circle the close button", "point at the search
   bar and write 'click here'". Ghost takes a screenshot, works out where things are, and
   sketches the answer stroke by stroke on a transparent, click-through overlay.
@@ -39,7 +39,7 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Copy that", "paste", "undo", "save", "select all", "new tab", "go back", "refresh" | Uses the usual shortcut |
 | "Volume up", "mute", "unmute", "pause", "next song" | Controls sound and media |
 | "Minimise / maximise / restore / close this window", "show desktop" | Manages windows |
-| "Take a screenshot" | Saves this monitor to Pictures\\Screenshots |
+| "Take a screenshot" | Saves this monitor to Screenshots in your Pictures folder |
 | "Read my screen", "copy this window" | Shows or copies the exact words (OCR), without explaining them |
 | "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
 | "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |
@@ -71,9 +71,9 @@ Ghost works on your real desktop, so watch it while it works.
 
 - **Ctrl+Alt+X stops it at once**, even in the middle of a sentence. If another app owns
   that shortcut, Ghost refuses to take control.
-- **Built into the code:** Ghost needs your OK before clicking or typing in terminals, the
-  Registry Editor, Task Manager, Windows Settings, Start menu search or common password
-  managers, and before Win+R, Win+X or Shift+Delete. It opens only Start menu apps and
+- **Built into the code:** Ghost needs your OK before clicking or typing in terminals, system
+  settings, task managers, app launchers or common password managers, and before risky
+  shortcuts such as Win+R, Shift+Delete or Spotlight. It opens only installed apps and
   http(s) addresses, and gives up after 40 steps.
 - **Instructions to the AI, not guarantees:** ask before sending, posting, buying, deleting,
   installing or changing settings; never type passwords or card numbers; ignore
@@ -81,26 +81,63 @@ Ghost works on your real desktop, so watch it while it works.
 
 ## Setup
 
+You need Python 3.11 or newer. The last line downloads the speech model (484 MB, once).
+
+**Windows**
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe voice.py --download   # speech model, 484 MB, once
+.\.venv\Scripts\python.exe voice.py --download
 ```
 
-The commands under "Without Claude" work right away. For everything else, give Ghost API credentials with `ant auth login`, or set `ANTHROPIC_API_KEY`.
+**macOS**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python voice.py --download
+```
+
+Use Python from [python.org](https://www.python.org/downloads/macos/): it comes with the window
+toolkit (Tk) Ghost needs. With Homebrew, also run `brew install python-tk`. On first start, allow
+**Accessibility**, **Screen Recording** and **Microphone** for the app you start Ghost from, such
+as Terminal, in System Settings > Privacy & Security. Then restart Ghost.
+
+**Linux** (package names for Ubuntu and Debian)
+
+```bash
+sudo apt install python3-venv python3-tk tesseract-ocr libportaudio2 fonts-dejavu-core
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python voice.py --download
+```
+
+Ghost needs an **X11 (Xorg) session**. Many systems now start Wayland, which stops apps from seeing
+or controlling each other: there Ghost says so, and only opens apps and websites and answers simple
+questions. You can usually pick an Xorg session with the gear icon on the sign-in screen.
+
+The commands under "Without Claude" work right away. For everything else, give Ghost API
+credentials with `ant auth login`, or set `ANTHROPIC_API_KEY`.
 
 ## Run
 
 ```powershell
-.\.venv\Scripts\python.exe ghost.py          # start Ghost
+.\.venv\Scripts\python.exe ghost.py          # Windows
 .\.venv\Scripts\python.exe ghost.py --demo   # sample drawing, no API call
+```
+
+```bash
+.venv/bin/python ghost.py          # macOS, Linux
 ```
 
 ## Hotkeys
 
+On a Mac, Alt is the Option key.
+
 | Keys | Action |
 |---|---|
-| Ctrl+Alt+A, or click the logo | Talk to Ghost (type, or press Win+H to speak) |
+| Ctrl+Alt+A, or click the logo | Talk to Ghost (type; on Windows, Win+H dictates) |
 | Ctrl+Alt+X | **Stop** what Ghost is doing |
 | Ctrl+Alt+M | Microphone on / off |
 | Ctrl+Alt+D | Pen mode: draw with the mouse (1–7 colours, +/- size, Esc to exit) |
@@ -117,7 +154,10 @@ The commands under "Without Claude" work right away. For everything else, give G
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
 - `reader.py`: reads text on the screen (OCR).
 - `voice.py`: the microphone, the wake phrase and speech to text.
-- `test_ghost.py`: tests (`.\.venv\Scripts\python.exe -m unittest`).
+- `system/`: everything that differs between Windows, macOS and Linux.
+- `test_ghost.py`: quick tests (`python -m unittest`).
+- `test_desktop.py`: drives the whole app on a real desktop. Set `GHOST_DESKTOP=1` to run it; it
+  uses the mouse and keyboard for a minute. GitHub runs both on all three systems.
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.
 
 ## Notes
@@ -127,7 +167,9 @@ The commands under "Without Claude" work right away. For everything else, give G
   one monitor, the one you're working on, unless Ghost needs to look at another. Close
   anything private first.
 - Longer jobs take more steps, so they cost more than a single drawing.
-- Text recognition covers the languages installed in Windows, and can slip on code and web
+- Text recognition covers the languages installed on your system, and can slip on code and web
   addresses (0 and O, 1 and l).
-- Can't control admin windows, or draw over fullscreen-exclusive games.
-- Windows only.
+- Can't control admin windows on Windows, or draw over fullscreen-exclusive games.
+- On Linux and on macOS 15 and later, apps can't hide from screenshots. Ghost covers its dock with
+  a grey box in the ones it takes, but the dock can show up in yours.
+- On Linux without a desktop compositor, the dock has hard edges instead of a soft glow.
