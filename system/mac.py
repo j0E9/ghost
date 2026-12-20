@@ -590,19 +590,20 @@ class GhostDockView(AppKit.NSView):
             Quartz.CGContextDrawImage(AppKit.NSGraphicsContext.currentContext().CGContext(),
                                       self.bounds(), self.picture)
 
+    # Only take notes here: calling Tk from inside a Cocoa callback crashes Python.
     def mouseDown_(self, event):
-        self.handlers[0](self.spot())
+        self.note(0)
 
     def mouseDragged_(self, event):
-        self.handlers[1](self.spot())
+        self.note(1)
 
     def mouseUp_(self, event):
-        self.handlers[2](self.spot())
+        self.note(2)
 
     @objc.python_method
-    def spot(self):
+    def note(self, kind):
         x, y = cursor()
-        return SimpleNamespace(x_root=x, y_root=y)
+        self.waiting.append((kind, SimpleNamespace(x_root=x, y_root=y)))
 
 
 class Surface:
@@ -613,7 +614,8 @@ class Surface:
     def __init__(self, root, w, h, press, drag, release):
         self.size = w, h
         self.view = GhostDockView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
-        self.view.handlers = press, drag, release
+        self.view.waiting = []
+        self.handlers = press, drag, release
         self.win = _clear_window(0, 0, w, h, self.view)
         self.win.setSharingType_(0)
         self.passing = False
@@ -626,6 +628,9 @@ class Surface:
 
     def pump(self, inside):
         """Called on every animation step, with whether the mouse is over the body."""
+        waiting, self.view.waiting = self.view.waiting, []
+        for kind, event in waiting:
+            self.handlers[kind](event)
         # Take clicks only on the body, never on the empty part around it.
         if not Quartz.CGEventSourceButtonState(Quartz.kCGEventSourceStateCombinedSessionState, 0):
             self.win.setIgnoresMouseEvents_(self.passing or not inside)

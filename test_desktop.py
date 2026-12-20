@@ -27,6 +27,8 @@ b = tk.Label(r, text="TARGET 4821", font=("Helvetica", -28), bg="white", fg="bla
 b.pack(fill="x")
 b.bind("<Button-1>", lambda e: clicks.append("single")); b.bind("<Double-Button-1>", lambda e: clicks.append("double"))
 t = tk.Text(r, font=("Helvetica", -18), bg="white", fg="black"); t.pack(fill="both", expand=True)
+if sys.platform.startswith("linux"):  # plain Tk uses other keys for this there
+    t.bind("<Control-a>", lambda e: t.tag_add("sel", "1.0", "end") or "break")
 def tell():
     with open(state, "w", encoding="utf-8") as f:
         f.write("|".join([f"{t.yview()[0]:.3f}", str(r.winfo_width()), str(b.winfo_rootx()), str(b.winfo_rooty()),
@@ -181,7 +183,8 @@ class DesktopTest(unittest.TestCase):
         reading = threading.Thread(target=lambda: rows.extend(desktop.read_text([]).splitlines()))
         reading.start()  # off the UI thread, as Ghost does it
         self.until(lambda: not reading.is_alive(), "reading the screen did not finish", 40)
-        row = next(r for r in rows if "4821" in r)
+        row = next((r for r in rows if "4821" in r), None)
+        self.assertTrue(row, f"not in {rows[:30]}")
         x, y = desktop.to_screen(tuple(map(int, row[1:row.index(")")].split(","))))
         s = self.state()
         self.assertTrue(s["x"] < x < s["x"] + s["w"] and s["y"] < y < s["y"] + s["h"], f"{row} is not at {s}")

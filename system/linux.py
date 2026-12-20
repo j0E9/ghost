@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw, ImageFont
 from Xlib import XK, X, Xatom, display, error
-from Xlib.ext import shape, xtest
+from Xlib.ext import res, shape, xtest
 from Xlib.protocol import event as xevent
 
 from .ink import InkCanvas
@@ -234,7 +234,16 @@ def window_at(x, y):
 
 @_locked
 def window_pid(window):
-    return (_property(_window(window), "_NET_WM_PID") or [0])[0] if window else 0
+    if not window:
+        return 0
+    told = _property(_window(window), "_NET_WM_PID")
+    if told:
+        return told[0]
+    try:  # the program did not say; ask the X server who owns the window
+        answer = _x().res_query_client_ids([{"client": window, "mask": res.LocalClientPIDMask}])
+        return next((i.value[0] for i in answer.ids if i.value), 0)
+    except (error.XError, AttributeError):
+        return 0
 
 
 @_locked
@@ -593,6 +602,9 @@ class _Layer:
             self.mask_gc = self.mask.create_gc(foreground=0, background=0)
             self.mask.fill_rectangle(self.mask_gc, 0, 0, w, h)
             self.mask_gc.change(foreground=1)
+            # What lies outside the cut-out is lost when drawn, so keep it all on the side.
+            self.store = self.win.create_pixmap(w, h, self.depth)
+            self.win.change_attributes(background_pixmap=self.store)
             self._reshape()
         self.shown = False
 
@@ -612,7 +624,7 @@ class _Layer:
         """Replace the pixels at (x, y) with an RGBA picture."""
         w, h = image.size
         data = image.convert("RGBa").tobytes("raw", "BGRa")
-        self._send(self.win, self.gc, X.ZPixmap, self.depth, data, w * 4, x, y, w, h)
+        self._send(self.store if self.cut else self.win, self.gc, X.ZPixmap, self.depth, data, w * 4, x, y, w, h)
         if self.cut:
             info = self.d.display.info
             bits = image.getchannel("A").point(lambda v: 255 if v > 110 else 0).convert("1")
@@ -622,6 +634,7 @@ class _Layer:
             data = b"".join(data[i * row:(i + 1) * row].ljust(padded, b"\0") for i in range(h))
             self._send(self.mask, self.mask_gc, X.XYBitmap, 1, data, padded, x, y, w, h)
             self._reshape()
+            self.win.clear_area(x, y, w, h)  # paints the background, which is the store
         self.d.flush()
 
     @staticmethod

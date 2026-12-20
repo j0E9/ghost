@@ -345,8 +345,16 @@ class Ghost(ScreenDraw):
             entry.bind("<Escape>", lambda e: self.close_prompt())
         self.dock.show("prompt", build, clickable=True, focus=True)
         # Take the keyboard right away, so nothing typed during the animation is lost.
+        self.take_keyboard(self.entry)
+
+    def take_keyboard(self, entry, tries=8):
+        """Some systems refuse the keyboard until the window is really on screen, so ask again."""
+        if self.dock.kind != "prompt" or entry is not self.entry:
+            return
         self.dock.content.focus_force()
-        self.entry.focus_set()
+        entry.focus_set()
+        if tries:
+            self.root.after(60, lambda: self.root.focus_get() is entry or self.take_keyboard(entry, tries - 1))
 
     def close_prompt(self):
         if self.dock.kind == "prompt":
