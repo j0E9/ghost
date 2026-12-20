@@ -12,7 +12,7 @@ jobs:
       - run: sudo apt-get update -q >/dev/null && sudo apt-get install -y -q xvfb openbox picom xcompmgr >/dev/null && python -m pip install -q -r requirements.txt
       - run: |
           echo Run python diag.py
-          for c in "picom --backend xrender" "picom --backend glx" "picom --backend xrender --no-use-damage" "xcompmgr"; do
+          for c in "picom --backend xrender" "xcompmgr"; do for v in full nolift nofade nothrough cut; do
             echo "=== $c"
-            xvfb-run -a -s "-screen 0 1600x900x24" bash -c "openbox 2>/dev/null & sleep 1; $c & sleep 2; python diag.py" 2>&1 | grep -v "menu file\|explicit kill" | cut -c1-260
-          done
+            xvfb-run -a -s "-screen 0 1600x900x24" bash -c "openbox 2>/dev/null & sleep 1; $c & sleep 2; python diag.py $v" 2>&1 | grep -v "menu file\|explicit kill" | cut -c1-900
+          done; done
