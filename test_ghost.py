@@ -11,6 +11,7 @@ from unittest import mock
 import agent
 import control
 from control import Desktop, Stopped
+from voice import Segmenter, interpret
 
 
 def call(name, args=None, computer=True):
@@ -142,6 +143,48 @@ class GhostTest(unittest.TestCase):
                     control.open_target(bad)
             popen.assert_not_called()
             web.assert_not_called()
+
+
+class VoiceTest(unittest.TestCase):
+    def check(self, state, cases):
+        for text, expected in cases.items():
+            with self.subTest(state=state, text=text):
+                self.assertEqual(interpret(text, state), expected)
+
+    def test_idle_needs_the_wake_phrase(self):
+        self.check("idle", {
+            "Hey Ghost, open Notepad.": ("ask", "open Notepad."),
+            "hey, ghost. what is this page about?": ("ask", "what is this page about?"),
+            "So I said fine. Hey Ghost scroll down": ("ask", "scroll down"),
+            "Hey Ghost open Word, hey Ghost open Excel": ("ask", "open Excel"),
+            "Hey Ghost!": ("wake", ""),
+            "Hey Ghost, stop.": ("stop", ""),
+            "Open Notepad and delete everything": None,
+            "That house has a ghost, they said": None,
+            "Stop it": None,
+            "": None,
+        })
+
+    def test_awake_takes_the_next_sentence(self):
+        self.check("awake", {"open Notepad": ("ask", "open Notepad"), "...": None, "cancel": ("stop", "")})
+
+    def test_busy_only_stops(self):
+        self.check("busy", {"Stop!": ("stop", ""), "Hey Ghost, stop": ("stop", ""), "Hey Ghost open Word": None,
+                            "the bus will stop near the old station today": None})
+
+    def test_yes_never_works_by_voice(self):
+        self.check("asking", {"Yes": None, "Yes, do it": None, "Hey Ghost, yes do it": None,
+                              "No.": ("no", ""), "Don't": ("no", ""), "Stop": ("stop", "")})
+
+    def test_segmenter_finds_one_utterance_in_noise(self):
+        import numpy as np
+        rng = np.random.default_rng(1)
+        quiet = lambda s: rng.normal(0, .002, int(16000 * s)).astype("float32")
+        sound = np.concatenate([quiet(2), rng.normal(0, .08, 16000).astype("float32"), quiet(2)])
+        s = Segmenter()
+        found = [u for i in range(0, len(sound) - 511, 512) if (u := s.feed(sound[i:i + 512])) is not None]
+        self.assertEqual(len(found), 1)
+        self.assertTrue(1.5 < len(found[0]) / 16000 < 2.6)
 
 
 if __name__ == "__main__":

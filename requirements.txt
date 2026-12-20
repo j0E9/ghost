@@ -1,2 +1,4 @@
-﻿anthropic
+anthropic
 pillow
+faster-whisper
+sounddevice

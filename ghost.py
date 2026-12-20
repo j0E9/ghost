@@ -4,7 +4,7 @@ Ghost - an invisible AI assistant that lives on your Windows desktop.
 No app window: just a small logo docked at the bottom of the screen. Ask for something
 and Ghost looks at your screen and does it: draws, opens apps, clicks, types.
 
-Press Ctrl+Alt+A or click the logo, type (or press Win+H and SAY) something like:
+Say "Hey Ghost" and what you want, or press Ctrl+Alt+A or click the logo and type it:
     "open Notepad and write a shopping list"
     "circle the close button"
     "scroll down and tell me what this page is about"
@@ -12,6 +12,7 @@ Press Ctrl+Alt+A or click the logo, type (or press Win+H and SAY) something like
 Hotkeys:
   Ctrl+Alt+A   ask Ghost
   Ctrl+Alt+X   STOP whatever Ghost is doing
+  Ctrl+Alt+M   microphone on / off
   Ctrl+Alt+D   draw yourself with the mouse (from screen_draw.py)
   Ctrl+Alt+Z   undo last drawing      Ctrl+Alt+C   clear all
   Ctrl+Alt+Q   quit
@@ -31,6 +32,7 @@ from agent import Agent
 from control import Desktop, Stopped
 from dock import ASKING, BODY, DIM, TEXT, Dock, button
 from screen_draw import ScreenDraw
+from voice import Listener, interpret
 
 
 def explain(error):
@@ -103,7 +105,7 @@ class Task:
 
 
 class Ghost(ScreenDraw):
-    HOTKEYS = {**ScreenDraw.HOTKEYS, "A": "ask", "X": "stop"}
+    HOTKEYS = {**ScreenDraw.HOTKEYS, "A": "ask", "X": "stop", "M": "mic"}
 
     def __init__(self):
         self.task = None
@@ -113,9 +115,14 @@ class Ghost(ScreenDraw):
         self.dock = None
         self.monitor = control.active_monitor()
         self.user_window = None
+        self.awake_until = 0
+        self.refuse = None  # answers "no" to the open question
         super().__init__()
         self.dock = Dock(self.root, self.open_prompt, self.monitor)
-        self.flash("Ghost is ready - press Ctrl+Alt+A and tell me what you need", 4000)
+        self.flash("Waking up...", 4000)
+        self.ears = self.dock.mic = Listener(
+            lambda text: self.q.put(("heard", text)), lambda *state: self.q.put(("ears", state)))
+        self.ears.start()
 
     def make_client(self):
         import anthropic
@@ -127,6 +134,12 @@ class Ghost(ScreenDraw):
             self.open_prompt()
         elif cmd == "stop":
             self.stop_task()
+        elif cmd == "heard":
+            self.on_heard(arg)
+        elif cmd == "ears":
+            self.on_ears(*arg)
+        elif cmd == "mic":
+            self.toggle_mic()
         elif cmd == "call":
             arg()
         elif cmd == "hotkey_taken" and arg == "stop":
@@ -136,6 +149,59 @@ class Ghost(ScreenDraw):
         if on and self.task:
             return  # the pen layer would swallow Ghost's own clicks
         super().set_mode(on)
+
+    # ---- voice ----
+    def on_ears(self, state, message):
+        if self.task or self.dock.kind in ("prompt", "listening"):
+            return
+        if state == "on":
+            self.flash('I\'m listening. Say "Hey Ghost" and what you need', 4000)
+        else:
+            self.flash(f"{message}. Ctrl+Alt+A still works.", 8000)
+
+    def toggle_mic(self):
+        if self.ears.running:
+            self.ears.close()
+            if self.dock.kind == "listening":
+                self.dock.rest()
+            if not self.task and self.dock.kind != "prompt":
+                self.flash("Microphone off. Ctrl+Alt+M turns it back on", 3000)
+        else:
+            self.ears.start()
+
+    def on_heard(self, text):
+        if not self.ears.running:
+            return
+        state = ("asking" if self.dock.kind == "question" else "busy" if self.task
+                 else "awake" if self.dock.kind == "listening" else "idle")
+        kind, request = interpret(text, state) or (None, "")
+        if kind == "stop":
+            self.stop_task()
+            if state == "awake":
+                self.dock.rest()
+        elif kind == "no":
+            self.refuse()
+        elif kind == "wake":
+            self.listen_now()
+        elif kind == "ask" and self.get_ready():
+            self.submit(request, spoken=True)
+
+    def listen_now(self):
+        """Heard just "Hey Ghost": whatever is said next is the request."""
+        if not self.get_ready():
+            return
+        self.dock.show("listening", lambda f: self.label(f, "I'm listening...", 12).pack(
+            padx=(0, self.dock.px(120))))
+        self.awake_until = time.monotonic() + 8
+        self.fall_asleep()
+
+    def fall_asleep(self):
+        if self.dock.kind != "listening":
+            return
+        if time.monotonic() > self.awake_until and not self.ears.hearing:
+            self.dock.rest()
+        else:
+            self.root.after(200, self.fall_asleep)
 
     def stop_task(self):
         if not self.task:
@@ -150,6 +216,7 @@ class Ghost(ScreenDraw):
         self.flash(note, max(5000, len(note) * 70))
 
     def quit(self):
+        self.ears.close()
         if self.task:
             self.task.stop.set()
             if self.task.thread.is_alive():
@@ -188,6 +255,8 @@ class Ghost(ScreenDraw):
             self.show_status("Going on" if yes else "Okay, not doing that")
             answer(yes)
 
+        self.refuse = lambda: choose(False)
+
         def build(f):
             self.label(f, "Is this okay?", 9, "#ffc861", "Segoe UI Semibold").pack(anchor="w")
             self.label(f, question, 12).pack(anchor="w", pady=(2, 12))
@@ -201,20 +270,27 @@ class Ghost(ScreenDraw):
         # Mouse only and never focused, so a stray Enter cannot approve anything.
         self.dock.show("question", build, asking=True, clickable=True)
 
-    def open_prompt(self):
+    def get_ready(self):
+        """Can Ghost take a request now? Also moves the dock to where the user is."""
         if self.task:
-            return  # the dock is already showing what Ghost is doing
+            return False  # the dock is already showing what Ghost is doing
         if not self.can_stop:
             self.flash("Another app is using Ctrl+Alt+X, my stop key, so I won't take control. "
                        "Close that app and restart me.", 8000)
-            return
+            return False
+        if self.dock.kind != "prompt":
+            self.user_window = control.user32.GetForegroundWindow()
+            self.monitor = control.active_monitor()
+            self.dock.set_monitor(self.monitor)
+        self.set_mode(False)
+        return True
+
+    def open_prompt(self):
         if self.dock.kind == "prompt":
             self.close_prompt()
             return
-        self.user_window = control.user32.GetForegroundWindow()
-        self.monitor = control.active_monitor()
-        self.dock.set_monitor(self.monitor)
-        self.set_mode(False)
+        if not self.get_ready():
+            return
 
         def build(f):
             px = self.dock.px
@@ -247,15 +323,23 @@ class Ghost(ScreenDraw):
             if self.user_window:  # back to the app the user was in
                 control.user32.SetForegroundWindow(self.user_window)
 
-    def submit(self, text):
+    def submit(self, text, spoken=False):
         text = text.strip()
         self.close_prompt()
         if not text:
             return
         self.task = Task(self, text, self.monitor)
-        self.show_status("Thinking")
-        # Let the app underneath come back to the front first.
-        self.root.after(200, self.task.thread.start)
+        if spoken:
+            # Show what was heard for a moment, in time to stop a misheard request.
+            def build(f):
+                self.label(f, f"\u201c{text}\u201d", 12).pack(anchor="w")
+                self.label(f, 'Say "stop" or press Ctrl+Alt+X to cancel', 9, DIM).pack(anchor="w")
+            self.dock.show("heard", build)
+        else:
+            self.show_status("Thinking")
+        task = self.task
+        # Typed: just let the app underneath come back to the front first.
+        self.root.after(1800 if spoken else 200, lambda: self.task is task and task.thread.start())
 
     # ---- animated drawing ----
     def start_drawing(self, items, place=(0, 0, 1, 1), done=None):

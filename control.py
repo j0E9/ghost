@@ -97,7 +97,7 @@ CHAR_NAMES = {"minus": "-", "plus": "+", "equal": "=", "comma": ",", "period": "
               "bracketleft": "[", "bracketright": "]"}
 EXTENDED_VKS = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2C, 0x2D, 0x2E, 0x5B, 0x5D}
 VK_CTRL, VK_ALT, VK_SHIFT, VK_WIN, VK_DELETE = 0x11, 0x12, 0x10, 0x5B, 0x2E
-OWN_HOTKEYS = {ord(c) for c in "ADZCQX"}  # Ctrl+Alt+these belong to Ghost
+OWN_HOTKEYS = {ord(c) for c in "ADZCQXM"}  # Ctrl+Alt+these belong to Ghost
 
 # Programs where a wrong click or keystroke can do real damage. Ghost has to ask
 # the user once per request before touching them.

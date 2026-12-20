@@ -196,6 +196,7 @@ class Dock:
         self.last = time.perf_counter()
         self.last_check = 0.0
         self.last_frame = None
+        self.mic = None  # a voice.Listener while voice is on
         self.along = 0.5  # where the dock rests along the bottom edge, 0..1
 
         self.win = tk.Toplevel(root)
@@ -360,20 +361,24 @@ class Dock:
             if t >= 1:
                 self.next_blink = now + random.uniform(2.5, 6)
         lively = self.kind != "rest"
+        mic = bool(self.mic and self.mic.running)
+        hearing = round(self.mic.segmenter.level, 1) if mic and self.mic.hearing else 0
         frame = (round(self.w.value, 1), round(self.h.value, 1), round(self.mood.value, 2),
                  round(self.seen.value, 2), round(blink, 1), self.x,
-                 *(round(v.value, 1) for v in self.look), now if lively else 0)
+                 mic, hearing, *(round(v.value, 1) for v in self.look), now if lively else 0)
         if frame != self.last_frame:
             self.last_frame = frame
-            self.paint(self.render(now if lively else 0, blink), self.seen.value)
+            self.paint(self.render(now if lively else 0, blink, mic, hearing), self.seen.value)
         moving = any(s.speed for s in springs) or blink or (self.content and self.fade < 1)
         self.root.after(8 if moving else 25 if lively else 80, self.tick)
 
-    def render(self, t, blink):
+    def render(self, t, blink, mic=False, hearing=0.0):
         w, h = max(self.w.value, self.px(40)), max(self.h.value, self.px(40))
         x0, y0, _, _ = self.body_box(w, h)
         pulse = .5 + .5 * math.sin(t * 3.2) if t else 0
         glow = .22 + (.3 * pulse if self.kind == "status" else .14 if t else 0)
+        if self.kind == "listening":
+            glow = .25 + .6 * hearing  # swells with the voice
         mood = min(max(self.mood.value, 0), 1)
         image = Image.new("RGBA", (self.W, self.H), (0, 0, 0, 0))
         body = draw_body(w, h, self.margin, glow, mood, self.s)
@@ -384,6 +389,15 @@ class Dock:
         logo = draw_logo(size, t * (7 if self.kind == "status" else 3), blink,
                          (self.look[0].value, self.look[1].value), mood)
         image.alpha_composite(logo, (int(lx - size / 2), int(ly - size / 2)))
+        if mic:  # the microphone is on
+            dot = self.px(8)
+            lamp = Image.new("RGBA", (dot * 4, dot * 4), (0, 0, 0, 0))
+            pen = ImageDraw.Draw(lamp)
+            pen.ellipse((0, 0, dot * 4 - 1, dot * 4 - 1), fill=BODY)
+            edge = dot * 4 // 6
+            pen.ellipse((edge, edge, dot * 4 - edge, dot * 4 - edge), fill=(96, 240, 160))
+            image.alpha_composite(lamp.resize((dot, dot), Image.LANCZOS),
+                                  (int(lx + size * .3), int(ly + size * .28)))
         return image
 
     def _make_surface(self):
