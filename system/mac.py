@@ -11,6 +11,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 
 import AppKit
@@ -76,6 +77,8 @@ def _may_activate(yes):
     app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory if yes
                              else AppKit.NSApplicationActivationPolicyProhibited)
     if yes:
+        global _focus_wish
+        _focus_wish = None
         app.activateIgnoringOtherApps_(True)
 
 
@@ -171,16 +174,43 @@ def _rect(info):
 
 
 def foreground():
-    """The front window of any app but Ghost itself."""
-    return next((_id(info) for info in _on_screen()
-                 if info.get("kCGWindowLayer") == 0 and _id(info)[0] != os.getpid()), None)
+    """The front window of the app that gets the keyboard, or of the next one if that is Ghost."""
+    windows = [_id(info) for info in _on_screen() if info.get("kCGWindowLayer") == 0]
+    front = _front_pid()
+    if front and front != os.getpid():
+        return next((w for w in windows if w[0] == front), (front, 0))
+    return next((w for w in windows if w[0] != os.getpid()), None)
+
+
+def _front_pid():
+    app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    return app.processIdentifier() if app else 0
+
+
+_focus_wish = None  # changes whenever somebody else should get the keyboard
 
 
 def focus(window):
-    if window:
-        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(window[0])
-        if app:
-            app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+    global _focus_wish
+    app = window and AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(window[0])
+    if not app:
+        return
+    wish = _focus_wish = object()
+    app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+
+    def insist():
+        # When Ghost steps back, macOS may pick another app by itself a moment later.
+        settled = 0
+        for _ in range(12):
+            time.sleep(0.05)
+            if _focus_wish is not wish:
+                return
+            settled = settled + 1 if _front_pid() == window[0] else 0
+            if settled == 4:
+                return
+            if not settled:
+                app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+    threading.Thread(target=insist, daemon=True).start()
 
 
 def window_at(x, y):

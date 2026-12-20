@@ -20,8 +20,8 @@ jobs:
           - {name: Windows, os: windows-latest}
           - {name: macOS 15, os: macos-15}
           - {name: macOS 26, os: macos-26}
-          - {name: Linux, os: ubuntu-latest, compositor: picom}
-          - {name: Linux without a compositor, os: ubuntu-latest}
+          - {name: Linux, os: ubuntu-latest, desktop: xfwm4 --compositor=on}
+          - {name: Linux without a compositor, os: ubuntu-latest, desktop: openbox}
     env:
       GHOST_PICTURES: ${{ github.workspace }}/pictures
       PYTHONIOENCODING: utf-8
@@ -35,7 +35,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb openbox picom xterm tesseract-ocr libportaudio2 fonts-dejavu-core
+          sudo apt-get install -y -q xvfb openbox xfwm4 dbus-x11 xterm tesseract-ocr libportaudio2 fonts-dejavu-core
       - run: python -m pip install -q -r requirements.txt
       - name: Unit tests
         shell: bash
@@ -50,9 +50,8 @@ jobs:
         env: {GHOST_DESKTOP: "1"}
         run: |
           mkdir -p pictures
-          xvfb-run -a -s "-screen 0 1600x900x24" bash -c '
-            openbox & sleep 1
-            [ -z "${{ matrix.compositor }}" ] || { picom --backend xrender & sleep 2; }
+          xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session bash -c '
+            ${{ matrix.desktop }} & sleep 3
             python -m unittest -v test_desktop'
       - name: Keep the screenshots
         if: always()

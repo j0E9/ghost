@@ -592,10 +592,7 @@ def fade_window(win, opacity):
         win.geometry("+-9000+-9000")
     elif getattr(win, "home", None):
         win.geometry("+" + win.home)
-        x, y = map(int, win.home.split("+"))
         win.home = None
-        if Surface.dock:
-            Surface.dock.make_room(win, x, y)
 
 
 def style_window(win, through=False, focusable=False):
@@ -800,40 +797,15 @@ class Surface:
     """The dock's window."""
 
     hidden_from_capture = False  # X11 has no way to leave a window out of screenshots
-    dock = None  # the one Surface there is
 
     def __init__(self, root, w, h, press, drag, release):
-        self.size = w, h
         self.layer = _Layer(0, 0, w, h, X.ButtonPressMask | X.ButtonReleaseMask | X.Button1MotionMask)
         self.handlers = {X.ButtonPress: press, X.MotionNotify: drag, X.ButtonRelease: release}
         self.passing = False
         self.box = None
         self.painted = None
-        self.at = 0, 0
-        Surface.dock = self
-
-    def make_room(self, win, x, y):
-        """Cut a hole in the dock where its text window is. The picom compositor paints a
-        window black while another one keeps changing underneath it."""
-        if self.layer.cut:
-            return  # no compositor, and the shape is already in use
-
-        def shape_it(*boxes):
-            self.layer.win.shape_rectangles(shape.SO.Set, shape.SK.Bounding, X.Unsorted, 0, 0, list(boxes))
-            self.layer.d.sync()
-
-        def close(event):
-            if event.widget is win:
-                shape_it((0, 0, w, h))
-
-        w, h = self.size
-        x0, y0 = x - self.at[0], y - self.at[1]
-        x1, y1 = x0 + win.winfo_width(), y0 + win.winfo_height()
-        shape_it((0, 0, w, y0), (0, y1, w, h - y1), (0, y0, x0, y1 - y0), (x1, y0, w - x1, y1 - y0))
-        win.bind("<Destroy>", close)
 
     def place(self, x, y):
-        self.at = int(x), int(y)
         self.layer.win.configure(x=int(x), y=int(y))
         self.layer.d.flush()
 

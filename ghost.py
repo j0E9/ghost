@@ -65,6 +65,7 @@ class Task:
         self.app, self.request, self.command = app, request, command
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
+        self.window = app.user_window
         self.thread = threading.Thread(target=self.work, daemon=True)
 
     def post(self, fn, *args):
@@ -75,9 +76,17 @@ class Task:
         while not event.wait(0.05):
             self.desktop.check()
 
+    def wait_for_window(self):
+        """The type box has just closed. Let the user's app get the keyboard back before using it."""
+        end, steady = time.monotonic() + 1, 0
+        while self.window and steady < 3 and time.monotonic() < end:
+            steady = steady + 1 if system.foreground() == self.window else 0
+            self.desktop.sleep(0.03)
+
     def work(self):
         reason = "I need Claude for that"
         try:
+            self.wait_for_window()
             if self.command:
                 try:
                     return self.post(self.app.finish, commands.run(self.command, self.desktop, self), 2000)
