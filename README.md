@@ -173,5 +173,5 @@ On a Mac, Alt is the Option key.
 - On Linux and on macOS 15 and later, apps can't hide from screenshots. Ghost covers its dock with
   a grey box in the ones it takes, but the dock can show up in yours.
 - On Linux, the picom compositor can paint the dock's text black in its `xrender` mode. Start it with
-  `--backend glx` or `--no-use-damage`. The ones in XFCE and MATE are fine.
+  `--backend glx` or `--no-use-damage`. XFCE's own one is fine.
 - On Linux without a desktop compositor, the dock has hard edges instead of a soft glow.
