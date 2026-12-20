@@ -628,6 +628,11 @@ class _Ink(InkCanvas):
             window.orderFrontRegardless()
 
 
+def tend():
+    """Called twice a second. Returns whether Ghost's windows have to be lifted again."""
+    return False  # this system keeps them on top
+
+
 def make_ink(root, x, y, w, h):
     """A click-through, see-through layer. Returns (layer with .lift(), canvas to draw on)."""
     ink = _Ink(x, y)

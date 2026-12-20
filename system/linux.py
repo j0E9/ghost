@@ -241,10 +241,30 @@ def window_rect(window):
         return 0, 0, 0, 0
 
 
+def _clients():
+    """App windows from back to front."""
+    stacked = _property(_root(), "_NET_CLIENT_LIST_STACKING")
+    if stacked:
+        return stacked
+    # Xfce does not always tell the order. The frames around the windows do.
+    clients, found = set(_property(_root(), "_NET_CLIENT_LIST")), []
+    for top in _root().query_tree().children:
+        found += _apps_in(top, clients)
+    return found
+
+
+def _apps_in(top, clients):
+    """Which of these app windows are inside a top-level window (its frame)?"""
+    try:
+        return [w.id for w in (top, *top.query_tree().children) if w.id in clients]
+    except error.XError:  # gone in the meantime
+        return []
+
+
 @_locked
 def window_at(x, y):
     """The topmost app window there, including its title bar."""
-    for wid in reversed(_property(_root(), "_NET_CLIENT_LIST_STACKING")):
+    for wid in reversed(_clients()):
         hidden = _atom("_NET_WM_STATE_HIDDEN") in _property(_window(wid), "_NET_WM_STATE")
         x0, y0, x1, y1 = window_rect(wid)
         left, right, top, bottom = (_property(_window(wid), "_NET_FRAME_EXTENTS") or [0] * 4)[:4]
@@ -625,6 +645,12 @@ class _Layer:
     def __init__(self, x, y, w, h, events=0):
         self.d = display.Display()
         self.d.set_error_handler(lambda *_: None)
+        self.place, self.events = (x, y, w, h), events
+        self.shown = False
+        self._open()
+
+    def _open(self):
+        (x, y, w, h), events = self.place, self.events
         self.cut = not _composited()
         screen = self.d.screen()
         visual = None if self.cut else next(
@@ -649,7 +675,23 @@ class _Layer:
             self.store = self.win.create_pixmap(w, h, self.depth)
             self.win.change_attributes(background_pixmap=self.store)
             self._reshape()
-        self.shown = False
+
+    def outdated(self):
+        """A compositor has started or stopped: this kind of window would now be invisible,
+        or a black box. Opens the right kind; the caller has to paint and aim it again."""
+        if self.cut != _composited():
+            return False
+        self.win.destroy()
+        self._open()
+        if self.shown:
+            self.win.map()
+        self.d.sync()
+        return True
+
+    def move(self, x, y):
+        self.place = (x, y, *self.place[2:])
+        self.win.configure(x=x, y=y)
+        self.d.flush()
 
     def _reshape(self):
         self.win.shape_mask(shape.SO.Set, shape.SK.Bounding, 0, 0, self.mask)
@@ -706,11 +748,36 @@ def _pil_font(size):
     return _fonts[size]
 
 
+_tended = []  # the ink and the dock
+
+
+def tend():
+    """Called twice a second. Returns whether Ghost's windows have to be lifted again."""
+    for part in _tended:
+        part.refresh()
+    with _lock:
+        ours = {part.layer.win.id for part in _tended if part.layer.shown}
+        clients = set(_property(_root(), "_NET_CLIENT_LIST"))
+        above = False
+        for top in _root().query_tree().children:
+            if top.id in ours:
+                above = True
+            # Only app windows count. Going above a lock screen or a menu would be wrong.
+            elif above and _apps_in(top, clients):
+                return True
+    return False
+
+
 class _Ink(InkCanvas):
     def __init__(self, x, y, w, h):
         super().__init__()
         self.layer = _Layer(x, y, w, h)
         self.size = w, h
+        _tended.append(self)
+
+    def refresh(self):
+        if self.layer.outdated():
+            self.repaint((0, 0, *self.size))
 
     def lift(self):
         self.layer.lift()
@@ -804,10 +871,16 @@ class Surface:
         self.passing = False
         self.box = None
         self.painted = None
+        self.last = None
+        _tended.append(self)
+
+    def refresh(self):
+        if self.layer.outdated() and self.last:
+            self.painted = self.box = None
+            self.paint(*self.last)
 
     def place(self, x, y):
-        self.layer.win.configure(x=int(x), y=int(y))
-        self.layer.d.flush()
+        self.layer.move(int(x), int(y))
 
     def through(self, on):
         self.passing = on
@@ -831,6 +904,7 @@ class Surface:
                 self.handlers[e.type](SimpleNamespace(x_root=e.root_x, y_root=e.root_y))
 
     def paint(self, image, opacity, box):
+        self.last = image.copy(), opacity, box
         if opacity < 1:
             image.putalpha(image.getchannel("A").point(lambda v: int(v * opacity)))
         self.layer.show(opacity > 0)

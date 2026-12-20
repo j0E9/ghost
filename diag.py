@@ -20,7 +20,7 @@ def own():
     img = l.win.get_image(0, 0, g.width, g.height, 2, 0xffffffff).data
     return dict(cut=l.cut, mapped=a.map_state, at=(g.x, g.y, g.width, g.height, g.depth), biggest=max(img))
 run(2); print("waking", look(), own(), "composited now", linux._composited(), flush=True)
-run(4); print("rest", look(), flush=True)
+run(4); print("rest", look(), own(), flush=True)
 app.surface.create_line(300, 600, 500, 600, fill="#ff00ff", width=12); run(.6)
 print("line", system.grab((400, 600, 402, 602)).getpixel((0, 0)), flush=True)
 app.surface.create_line(300, 640, 500, 640, fill="#ff00ff", width=12); run(.6)

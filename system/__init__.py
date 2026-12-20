@@ -12,7 +12,7 @@ windows.py, mac.py and linux.py each provide the same names:
   Input       cursor(), set_cursor(), pin(), unpin(), button(), wheel(), key(), char(),
               needs_shift(), risky_shortcut(), media()
   Apps        installed_apps(), launch(), pictures_folder()
-  Overlay     prepare(), Hotkeys, make_ink(), float_window(), fade_window(), style_window(), give_keyboard(), make_glass(), Surface
+  Overlay     prepare(), Hotkeys, make_ink(), float_window(), fade_window(), style_window(), give_keyboard(), make_glass(), tend(), Surface
 
 Positions are in the units the mouse uses: pixels, or points on a Mac.
 """

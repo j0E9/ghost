@@ -154,9 +154,16 @@ class Ghost(ScreenDraw):
         super().__init__()
         self.dock = Dock(self.root, self.open_prompt, self.monitor)
         self.flash("Waking up...", 4000)
+        self.stay_on_top()
         self.ears = self.dock.mic = Listener(
             lambda text: self.q.put(("heard", text)), lambda *state: self.q.put(("ears", state)))
         self.ears.start()
+
+    def stay_on_top(self):
+        if system.tend():
+            self.ink.lift()
+            self.dock.lift()
+        self.root.after(500, self.stay_on_top)
 
     def make_client(self):
         import anthropic
