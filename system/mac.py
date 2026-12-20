@@ -468,9 +468,11 @@ HIDES = int(platform.mac_ver()[0].split(".")[0] or 0) < 15
 def float_window(win, focusable=False):
     """Call on a new Tk window, before it is shown: no frame, and it only takes the keyboard if it may."""
     win.withdraw()
-    if not focusable:
+    if focusable:  # overrideredirect would mean that it can never have the keyboard
+        win.tk.call("::tk::unsupported::MacWindowStyle", "style", win, "plain", "none")
+    else:
         win.tk.call("::tk::unsupported::MacWindowStyle", "style", win, "help", "noActivates")
-    win.overrideredirect(True)
+        win.overrideredirect(True)
 
 
 def style_window(win, through=False, focusable=False):

@@ -29,6 +29,8 @@ b.bind("<Button-1>", lambda e: clicks.append("single")); b.bind("<Double-Button-
 t = tk.Text(r, font=("Helvetica", -18), bg="white", fg="black"); t.pack(fill="both", expand=True)
 if sys.platform.startswith("linux"):  # plain Tk uses other keys for this there
     t.bind("<Control-a>", lambda e: t.tag_add("sel", "1.0", "end") or "break")
+if sys.platform == "darwin":
+    t.bind("<Command-Up>", lambda e: t.see("1.0") or t.mark_set("insert", "1.0") or "break")
 def tell():
     with open(state, "w", encoding="utf-8") as f:
         f.write("|".join([f"{t.yview()[0]:.3f}", str(r.winfo_width()), str(b.winfo_rootx()), str(b.winfo_rooty()),
