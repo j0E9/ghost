@@ -168,20 +168,41 @@ def read_text(image):
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "screen.png")
         image.convert("L").resize((image.width * grow, image.height * grow), Image.LANCZOS).save(path)
-        out = subprocess.run(["tesseract", path, "stdout", "--psm", "11", "tsv"],
-                             capture_output=True, text=True, timeout=60)
-    if out.returncode:
-        raise RuntimeError("tesseract failed: " + out.stderr.strip()[:150])
-    lines = {}
-    for row in out.stdout.splitlines()[1:]:
-        cells = row.split("\t")
-        if len(cells) < 12 or not cells[11].strip() or float(cells[10]) < 30:
-            continue
-        x, y, w, h = map(int, cells[6:10])
-        lines.setdefault(tuple(cells[1:5]), []).append((cells[11], x, y, x + w, y + h))
-    found = [(" ".join(w[0] for w in words),
-              (min(w[1] for w in words) + max(w[3] for w in words)) / 2 / grow,
-              (min(w[2] for w in words) + max(w[4] for w in words)) / 2 / grow) for words in lines.values()]
+        # Looking for scattered text (11) and for one block (6) each miss words the other finds.
+        runs = [subprocess.Popen(["tesseract", path, "stdout", "--psm", mode, "tsv"], text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for mode in ("11", "6")]
+        results = [run.communicate(timeout=90) for run in runs]
+    if all(run.returncode for run in runs):
+        raise RuntimeError("tesseract failed: " + results[0][1].strip()[:150])
+    words = []
+    for out, _ in results:
+        for row in out.splitlines()[1:]:
+            cells = row.split("\t")
+            if len(cells) > 11 and cells[11].strip() and float(cells[10]) >= 40:
+                x, y, w, h = (int(v) / grow for v in cells[6:10])
+                words.append((float(cells[10]), cells[11].strip(), x, y, x + w, y + h))
+    return join_words(words)
+
+
+def join_words(words):
+    """Turn (confidence, text, left, top, right, bottom) words into lines, dropping double finds."""
+    kept = []
+    for word in sorted(words, reverse=True):
+        _, _, x0, y0, x1, y1 = word
+        if not any(min(x1, k[4]) - max(x0, k[2]) > .4 * min(x1 - x0, k[4] - k[2])
+                   and min(y1, k[5]) - max(y0, k[3]) > .4 * min(y1 - y0, k[5] - k[3]) for k in kept):
+            kept.append(word)
+    lines = []
+    for _, text, x0, y0, x1, y1 in sorted(kept, key=lambda k: k[2]):
+        for line in lines:
+            tall = max(y1 - y0, line[4] - line[2])
+            if abs((y0 + y1) - (line[2] + line[4])) < tall and -.3 * tall < x0 - line[3] < 1.2 * tall:
+                line[0] += " " + text
+                line[2], line[3], line[4] = min(line[2], y0), x1, max(line[4], y1)
+                break
+        else:
+            lines.append([text, x0, y0, x1, y1])
+    found = [(text, (x0 + x1) / 2, (y0 + y1) / 2) for text, x0, y0, x1, y1 in lines]
     return sorted(found, key=lambda line: (round(line[2] / 8), line[1]))
 
 
@@ -573,6 +594,16 @@ def style_window(win, through=False, focusable=False):
                 if w.id != _root().id:
                     _pass_clicks(w, [])
             _x().sync()
+
+
+@_locked
+def give_keyboard(win):
+    """Make sure typing goes to this Tk window. Returns whether it does."""
+    # Tk leaves this to the window manager, which does not know Ghost's windows.
+    outer = _window(win.winfo_id()).query_tree().parent
+    outer.set_input_focus(X.RevertToParent, X.CurrentTime)
+    _x().sync()
+    return getattr(_x().get_input_focus().focus, "id", 0) == outer.id
 
 
 class _Layer:

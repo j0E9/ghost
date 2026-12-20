@@ -54,10 +54,6 @@ jobs:
             openbox & sleep 1
             [ -z "${{ matrix.compositor }}" ] || { picom --backend xrender & sleep 2; }
             python -m unittest -v test_desktop'
-      - name: Diagnostics
-        if: always() && runner.os != 'Windows'
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "-screen 0 1600x900x24" bash -c 'openbox & sleep 1; python diag.py'; else python diag.py; fi
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@v4

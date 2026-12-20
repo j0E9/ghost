@@ -402,7 +402,10 @@ def pictures_folder():
 
 # ---- Hotkeys -------------------------------------------------------------
 class Hotkeys:
-    """Watches the keyboard for Control+Option+letter, and keeps those from other apps."""
+    """Watches the keyboard for Control+Option+letter.
+
+    It only listens. A tap that may also block keys lost every other key on its way
+    through Python, and a busy Ghost would hold up the user's typing."""
 
     def __init__(self, q, letters):
         self.q = q
@@ -420,16 +423,14 @@ class Hotkeys:
                 Quartz.CGEventTapEnable(tap, True)
                 return event
             name = self.codes.get(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode))
-            if not name or Quartz.CGEventGetFlags(event) & every != chord:
-                return event
-            if (kind == Quartz.kCGEventKeyDown
+            if (name and Quartz.CGEventGetFlags(event) & every == chord
                     and not Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat)):
                 self.q.put((name, None))
-            return None
+            return event
 
-        mask = Quartz.CGEventMaskBit(Quartz.kCGEventKeyDown) | Quartz.CGEventMaskBit(Quartz.kCGEventKeyUp)
+        mask = Quartz.CGEventMaskBit(Quartz.kCGEventKeyDown)
         tap = Quartz.CGEventTapCreate(Quartz.kCGSessionEventTap, Quartz.kCGHeadInsertEventTap,
-                                      Quartz.kCGEventTapOptionDefault, mask, seen, None)
+                                      Quartz.kCGEventTapOptionListenOnly, mask, seen, None)
         if not tap:
             for name in self.codes.values():
                 self.q.put(("hotkey_taken", name))
@@ -479,6 +480,11 @@ def style_window(win, through=False, focusable=False):
         app.activateIgnoringOtherApps_(True)
     elif app.isActive():  # showing a window must not take the keyboard away from the user's app
         focus(foreground())
+
+
+def give_keyboard(win):
+    """Make sure typing goes to this Tk window. Returns whether it does."""
+    return AppKit.NSApplication.sharedApplication().isActive()
 
 
 def _clear_window(x, y, w, h, view):

@@ -96,6 +96,7 @@ class ScreenDraw:
             self.catch.lift()
             self.catch.attributes("-topmost", True)
             self.catch.focus_force()
+            self.root.after(100, lambda: self.drawing and system.give_keyboard(self.catch))
             self.show_hud()
         else:
             self.catch.withdraw()

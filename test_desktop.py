@@ -243,7 +243,36 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(self.ask("type back"), "Typed")
         self.until(lambda: self.state()["text"] != before, "the keyboard did not go back to the window")
 
-    def test_08_click_the_logo(self):
+    def test_08_pen(self):
+        self.dock.rest()
+        self.wait(0.8)
+        s = self.state()
+        x, y = s["x"] + 300, s["y"] + s["h"] + 80
+        self.press("d")
+        self.until(lambda: self.app.drawing, "the hotkey did not start the pen")
+        self.wait(0.6)
+        system.key("5", True)  # blue
+        system.key("5", False)
+        self.wait(0.3)
+        self.assertEqual(self.app.color_i, 4, "the pen does not get the keyboard")
+        system.set_cursor(x, y)
+        system.button("left", True)
+        for i in range(20):
+            system.set_cursor(x + i * 5, y)
+            self.wait(0.02)
+        system.button("left", False)
+        self.wait(0.4)
+        self.picture("pen")
+        r, g, b = system.grab((x + 40, y - 1, x + 43, y + 1)).resize((1, 1)).getpixel((0, 0))
+        self.assertTrue(b > 180 and r < 120, f"no blue line there, but {(r, g, b)}")
+        system.key("esc", True)
+        system.key("esc", False)
+        self.until(lambda: not self.app.drawing, "Esc did not leave the pen")
+        self.app.clear()
+        system.focus(system.foreground())
+        self.wait(0.5)
+
+    def test_08a_click_the_logo(self):
         self.dock.rest()
         self.wait(1.2)
         x0, y0, x1, y1 = self.dock.body_box(self.dock.w.value, self.dock.h.value)

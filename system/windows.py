@@ -437,6 +437,11 @@ def style_window(win, through=False, focusable=False):
     user32.SetWindowDisplayAffinity(_handle(win), 0x11)  # WDA_EXCLUDEFROMCAPTURE
 
 
+def give_keyboard(win):
+    """Make sure typing goes to this Tk window. Returns whether it does."""
+    return True  # Tk's own focus_force is enough here
+
+
 def make_ink(root, x, y, w, h):
     """A click-through, see-through layer. Returns (layer with .lift(), canvas to draw on)."""
     ink = tk.Toplevel(root)

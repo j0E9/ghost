@@ -352,9 +352,10 @@ class Ghost(ScreenDraw):
         if self.dock.kind != "prompt" or entry is not self.entry:
             return
         self.dock.content.focus_force()
+        ready = system.give_keyboard(self.dock.content)
         entry.focus_set()
-        if tries:
-            self.root.after(60, lambda: self.root.focus_get() is entry or self.take_keyboard(entry, tries - 1))
+        if tries and not (ready and self.root.focus_get() is entry):
+            self.root.after(60, lambda: self.take_keyboard(entry, tries - 1))
 
     def close_prompt(self):
         if self.dock.kind == "prompt":
