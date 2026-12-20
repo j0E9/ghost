@@ -1,10 +1,10 @@
 """
 Ghost - an invisible AI assistant that lives on your Windows desktop.
 
-No app window, no interface: Ghost sits in the background, sees your screen when
-you ask for something, and does it: draws on the screen, opens apps, clicks, types.
+No app window: just a small logo docked at the bottom of the screen. Ask for something
+and Ghost looks at your screen and does it: draws, opens apps, clicks, types.
 
-Press Ctrl+Alt+A, type (or press Win+H and SAY) something like:
+Press Ctrl+Alt+A or click the logo, type (or press Win+H and SAY) something like:
     "open Notepad and write a shopping list"
     "circle the close button"
     "scroll down and tell me what this page is about"
@@ -23,16 +23,14 @@ Needs: pip install -r requirements.txt, plus Claude API credentials
 import math
 import sys
 import threading
+import time
 import tkinter as tk
 
 import control
 from agent import Agent
 from control import Desktop, Stopped
-from screen_draw import (WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-                         ScreenDraw, add_exstyle, hwnd_of, user32)
-
-BG, FG, DIM, ACCENT, WARN = "#222222", "#eeeeee", "#bbbbbb", "#32ade6", "#ffcc00"
-WDA_EXCLUDEFROMCAPTURE = 0x11
+from dock import ASKING, BODY, DIM, TEXT, Dock, button
+from screen_draw import ScreenDraw
 
 
 def explain(error):
@@ -80,9 +78,11 @@ class Task:
 
     # -- what the agent can ask of the screen --
     def status(self, text):
-        self.post(self.app.show_note, f"{text}...   (Ctrl+Alt+X to stop)", None)
+        self.post(self.app.show_status, text)
 
     def approve(self, question):
+        if len(question) > 300:  # it must fit on the card in full
+            raise ValueError("Ask in one short sentence (under 300 characters)")
         window, (x, y) = control.user32.GetForegroundWindow(), control.cursor_position()
         answered, answer = threading.Event(), []
         self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()))
@@ -110,11 +110,11 @@ class Ghost(ScreenDraw):
         self.can_stop = True
         self.jobs = []
         self.animating = False
-        self.prompt_win = self.question_win = self.note_win = None
-        self.note_timer = None
+        self.dock = None
         self.monitor = control.active_monitor()
         self.user_window = None
         super().__init__()
+        self.dock = Dock(self.root, self.open_prompt, self.monitor)
         self.flash("Ghost is ready - press Ctrl+Alt+A and tell me what you need", 4000)
 
     def make_client(self):
@@ -143,7 +143,6 @@ class Ghost(ScreenDraw):
         self.task.stop.set()
         self.task = None
         self.jobs.clear()
-        self.close_question()
         self.flash("Stopped", 2000)
 
     def finish(self, note):
@@ -157,102 +156,94 @@ class Ghost(ScreenDraw):
                 self.task.thread.join(1)  # let it release keys and buttons
         super().quit()
 
-    # ---- small windows ----
-    def popup(self, width, border):
-        win = tk.Toplevel(self.root)
-        win.withdraw()
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg=BG, highlightbackground=border, highlightcolor=border, highlightthickness=2)
-        win.minsize(width, 1)
-        return win
-
-    def place(self, win, width, above_bottom, exstyle):
-        """Show a popup at the bottom centre of the monitor in use, hidden from screenshots."""
-        found = control.monitors()
-        _, left, top, w, h = found[min(self.monitor, len(found) - 1)]
-        win.update_idletasks()
-        height = win.winfo_reqheight()
-        win.geometry(f"{width}x{height}+{left + (w - width) // 2}+{top + h - height - above_bottom}")
-        win.deiconify()
-        add_exstyle(win, exstyle)
-        user32.SetWindowDisplayAffinity(hwnd_of(win), WDA_EXCLUDEFROMCAPTURE)
-
-    def show_note(self, text, ms):
-        if self.note_timer:
-            self.root.after_cancel(self.note_timer)
-            self.note_timer = None
-        if not self.note_win:
-            self.note_win = self.popup(560, ACCENT)
-            self.note_win.attributes("-alpha", 0.95)
-            self.note_label = tk.Label(self.note_win, bg=BG, fg=FG, font=("Segoe UI", 10),
-                                       wraplength=520, justify="center")
-            self.note_label.pack(padx=16, pady=9)
-        self.note_label.configure(text=text)
-        self.place(self.note_win, 560, 60,
-                   WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
-        if ms:
-            self.note_timer = self.root.after(ms, self.hide_note)
-
-    def hide_note(self):
-        self.note_timer = None
-        self.note_win.withdraw()
+    # ---- what the dock turns into ----
+    def label(self, parent, text, size=11, color=TEXT, font="Segoe UI"):
+        return tk.Label(parent, text=text, bg=BODY, fg=color, font=(font, size), bd=0,
+                        wraplength=self.dock.px(460), justify="left")
 
     def flash(self, text, ms=2000):
-        self.show_note(text, ms)
+        if self.dock:  # the base class says hello before the dock exists
+            self.dock.show("note", lambda f: self.label(f, text).pack(), ms=ms)
+
+    def show_status(self, text):
+        if self.dock.kind == "status":
+            self.status_text.configure(text=text)
+            return
+
+        def build(f):
+            row = tk.Frame(f, bg=BODY, width=self.dock.px(330), height=self.dock.px(24))
+            row.pack_propagate(False)  # fixed size, so the dock holds still between steps
+            row.pack()
+            self.label(row, "Ctrl+Alt+X to stop", 9, DIM).pack(side="right")
+            self.status_text = tk.Label(row, text=text, bg=BODY, fg=TEXT, font=("Segoe UI", 11), anchor="w")
+            self.status_text.pack(side="left", fill="x", expand=True)
+        self.dock.show("status", build)
 
     def open_question(self, question, answer):
-        self.close_question()
-        win = self.question_win = self.popup(560, WARN)
-        tk.Label(win, text="Ghost needs your OK", bg=BG, fg=WARN,
-                 font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
-        tk.Label(win, text=question, bg=BG, fg=FG, font=("Segoe UI", 12), wraplength=520,
-                 justify="left").pack(anchor="w", padx=16)
-        row = tk.Frame(win, bg=BG)
-        row.pack(anchor="e", padx=16, pady=12)
-        for text, yes, color in (("No", False, "#444444"), ("Yes, do it", True, "#0a60ff")):
-            tk.Button(row, text=text, bg=color, fg="white", relief="flat", padx=16, pady=4,
-                      font=("Segoe UI", 10), takefocus=False,
-                      command=lambda y=yes: (self.close_question(), answer(y))
-                      ).pack(side="left", padx=(8, 0))
+        shown = time.monotonic()
+
+        def choose(yes):
+            if yes and time.monotonic() - shown < 0.8:
+                return  # a click already on its way when the card popped up
+            self.show_status("Going on" if yes else "Okay, not doing that")
+            answer(yes)
+
+        def build(f):
+            self.label(f, "Is this okay?", 9, "#ffc861", "Segoe UI Semibold").pack(anchor="w")
+            self.label(f, question, 12).pack(anchor="w", pady=(2, 12))
+            row = tk.Frame(f, bg=BODY)
+            row.pack(anchor="e")
+            px = self.dock.s
+            self.no = button(row, "No", None, lambda: choose(False), px)
+            self.yes = button(row, "Yes, do it", ASKING, lambda: choose(True), px)
+            self.no.pack(side="left", padx=(0, 8))
+            self.yes.pack(side="left")
         # Mouse only and never focused, so a stray Enter cannot approve anything.
-        self.place(win, 560, 120, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        self.dock.show("question", build, asking=True, clickable=True)
 
-    def close_question(self):
-        if self.question_win:
-            self.question_win.destroy()
-            self.question_win = None
-
-    # ---- prompt box ----
     def open_prompt(self):
         if self.task:
-            self.flash("Still working on the last one. Ctrl+Alt+X stops it.", 3000)
-            return
+            return  # the dock is already showing what Ghost is doing
         if not self.can_stop:
             self.flash("Another app is using Ctrl+Alt+X, my stop key, so I won't take control. "
                        "Close that app and restart me.", 8000)
             return
-        if self.prompt_win:
+        if self.dock.kind == "prompt":
             self.close_prompt()
-        else:
-            self.user_window = control.user32.GetForegroundWindow()
-            self.monitor = control.active_monitor()
+            return
+        self.user_window = control.user32.GetForegroundWindow()
+        self.monitor = control.active_monitor()
+        self.dock.set_monitor(self.monitor)
         self.set_mode(False)
-        win = self.prompt_win = self.popup(640, ACCENT)
-        tk.Label(win, text="What can I do?   (Win+H to speak  ·  Enter to send  ·  Esc to cancel)",
-                 bg=BG, fg=DIM, font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(10, 4))
-        entry = tk.Entry(win, font=("Segoe UI", 14), bg="#111111", fg="white",
-                         insertbackground="white", relief="flat")
-        entry.pack(fill="x", padx=12, pady=(0, 12), ipady=6)
-        entry.bind("<Return>", lambda e: self.submit(entry.get()))
-        entry.bind("<Escape>", lambda e: self.close_prompt())
-        self.place(win, 640, 120, WS_EX_TOOLWINDOW)
-        win.after(50, lambda: win.winfo_exists() and (win.focus_force(), entry.focus_set()))
+
+        def build(f):
+            px = self.dock.px
+            row = tk.Frame(f, bg=BODY, width=px(520), height=px(34))
+            row.pack_propagate(False)
+            row.pack()
+            self.label(row, "Win+H to speak", 9, DIM).pack(side="right", padx=(10, 0))
+            entry = self.entry = tk.Entry(row, font=("Segoe UI", 14), bg=BODY, fg=TEXT, bd=0,
+                                          insertbackground="#6ef0ff", insertwidth=2, relief="flat",
+                                          highlightthickness=0, selectbackground="#7c5cff")
+            entry.pack(side="left", fill="both", expand=True)
+            hint = tk.Label(entry, text="What can I do for you?", bg=BODY, fg=DIM,
+                            font=("Segoe UI", 14), bd=0, cursor="xterm")
+            hint.place(x=3, rely=.5, anchor="w")
+            hint.bind("<Button-1>", lambda e: entry.focus_set())
+            typed = entry.typed = tk.StringVar(entry)
+            typed.trace_add("write", lambda *_: hint.place_forget() if typed.get()
+                            else hint.place(x=3, rely=.5, anchor="w"))
+            entry.configure(textvariable=typed)
+            entry.bind("<Return>", lambda e: self.submit(entry.get()))
+            entry.bind("<Escape>", lambda e: self.close_prompt())
+        self.dock.show("prompt", build, clickable=True, focus=True)
+        # Take the keyboard right away, so nothing typed during the animation is lost.
+        self.dock.content.focus_force()
+        self.entry.focus_set()
 
     def close_prompt(self):
-        if self.prompt_win:
-            self.prompt_win.destroy()
-            self.prompt_win = None
+        if self.dock.kind == "prompt":
+            self.dock.rest()
             if self.user_window:  # back to the app the user was in
                 control.user32.SetForegroundWindow(self.user_window)
 
@@ -262,7 +253,7 @@ class Ghost(ScreenDraw):
         if not text:
             return
         self.task = Task(self, text, self.monitor)
-        self.show_note("Thinking...   (Ctrl+Alt+X to stop)", None)
+        self.show_status("Thinking")
         # Let the app underneath come back to the front first.
         self.root.after(200, self.task.thread.start)
 
@@ -270,6 +261,7 @@ class Ghost(ScreenDraw):
     def start_drawing(self, items, place=(0, 0, 1, 1), done=None):
         ox, oy, sx, sy = place
         self.ink.lift()  # other always-on-top windows may have covered the drawing layer
+        self.dock.lift()
         self.stroke_n += 1
         tag = f"ai{self.stroke_n}"
         for it in items:

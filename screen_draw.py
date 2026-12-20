@@ -74,6 +74,11 @@ def add_exstyle(win, flags):
     user32.SetWindowLongW(h, GWL_EXSTYLE, user32.GetWindowLongW(h, GWL_EXSTYLE) | flags)
 
 
+def remove_exstyle(win, flags):
+    h = hwnd_of(win)
+    user32.SetWindowLongW(h, GWL_EXSTYLE, user32.GetWindowLongW(h, GWL_EXSTYLE) & ~flags)
+
+
 def virtual_screen():
     # Covers all monitors.
     return (user32.GetSystemMetrics(76), user32.GetSystemMetrics(77),
