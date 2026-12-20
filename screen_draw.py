@@ -75,6 +75,9 @@ class ScreenDraw:
         c.bind("<Escape>", lambda e: self.set_mode(False))
         c.bind("<Key>", self.on_key)
 
+        self.glass = system.make_glass(self.on_down, self.on_move, self.on_up, lambda: self.set_mode(False))
+        self.before_pen = None  # the window to give the keyboard back to
+
         self.q = queue.Queue()
         self.hotkeys = system.Hotkeys(self.q, self.HOTKEYS)
         self.root.after(30, self.poll)
@@ -83,14 +86,20 @@ class ScreenDraw:
 
     # -- mode / HUD --
     def set_mode(self, on):
-        self.drawing = on
+        was, self.drawing = self.drawing, on
         if on:
+            if not was:
+                self.before_pen = system.foreground()
             if not system.SPANS_MONITORS:  # cover the monitor the mouse is on
                 x, y = system.cursor()
                 found = system.monitors()
                 _, left, top, w, h = next((m for m in found if m[1] <= x < m[1] + m[3]
                                            and m[2] <= y < m[2] + m[4]), found[0])
                 self.catch.geometry(f"{w}x{h}+{left}+{top}")
+            if self.glass:  # it catches the mouse, so the Tk window is only there for the keyboard
+                self.catch.geometry(f"1x1+{self.x0}+{self.y0}")
+                self.glass.show(self.x0, self.y0, self.w, self.h)
+                self.watch_glass()
             self.catch.deiconify()
             system.style_window(self.catch, focusable=True)
             self.catch.lift()
@@ -100,8 +109,17 @@ class ScreenDraw:
             self.show_hud()
         else:
             self.catch.withdraw()
+            if self.glass:
+                self.glass.hide()
+            if was:
+                system.focus(self.before_pen)
             self.on_up(None)
             self.hide_hud()
+
+    def watch_glass(self):
+        if self.drawing:
+            self.glass.pump()
+            self.root.after(8, self.watch_glass)
 
     def show_hud(self):
         self.hide_hud()

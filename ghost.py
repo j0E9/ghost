@@ -309,11 +309,11 @@ class Ghost(ScreenDraw):
             self.flash(system.cannot_control() or f"Another app is using {system.CHORD}+X, my stop key, so I "
                        "won't take control. Close that app and restart me.", 8000)
             return False
+        self.set_mode(False)
         if self.dock.kind != "prompt":
             self.user_window = system.foreground()
             self.monitor = control.active_monitor()
             self.dock.set_monitor(self.monitor)
-        self.set_mode(False)
         return True
 
     def open_prompt(self):

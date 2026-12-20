@@ -269,8 +269,11 @@ class DesktopTest(unittest.TestCase):
         system.key("esc", False)
         self.until(lambda: not self.app.drawing, "Esc did not leave the pen")
         self.app.clear()
-        system.focus(system.foreground())
         self.wait(0.5)
+        before = self.state()["text"]
+        system.char("~")
+        self.until(lambda: self.state()["text"] != before or "~" in self.state()["text"],
+                   "the keyboard did not go back after the pen")
 
     def test_08a_click_the_logo(self):
         self.dock.rest()
@@ -280,7 +283,7 @@ class DesktopTest(unittest.TestCase):
         self.picture("logo")
         box = (x - 30, y - 30, x + 30, y + 30)
         if system.OS != "Windows":  # there it is left out of every screenshot
-            self.assertGreater(len(system.grab(box).getcolors(10_000)), 10, "the logo is not visible")
+            self.assertGreater(len(system.grab(box).getcolors(1_000_000)), 10, "the logo is not visible")
         system.set_cursor(x, y)
         self.wait(0.4)
         system.button("left", True)

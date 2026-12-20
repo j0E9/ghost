@@ -68,9 +68,19 @@ def scale():
     return 1.0  # positions are points, which macOS scales itself
 
 
-def prepare(root):
+def _may_activate(yes):
+    """Tk brings its app to the front for every window it shows, which takes the keyboard away
+    from the user's app. So Ghost is an app that cannot come to the front, except while typing
+    into it. Neither kind has an icon in the Dock."""
     app = AppKit.NSApplication.sharedApplication()
-    app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)  # no icon in the Dock
+    app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory if yes
+                             else AppKit.NSApplicationActivationPolicyProhibited)
+    if yes:
+        app.activateIgnoringOtherApps_(True)
+
+
+def prepare(root):
+    _may_activate(False)
     # Ask for what is missing; macOS shows its own dialogs.
     AX.AXIsProcessTrustedWithOptions({AX.kAXTrustedCheckOptionPrompt: True})
     if not Quartz.CGPreflightScreenCaptureAccess():
@@ -475,16 +485,19 @@ def style_window(win, through=False, focusable=False):
             window.setCollectionBehavior_(EVERYWHERE)
             window.setLevel_(LEVEL + 1)
             window.setHasShadow_(False)
-    app = AppKit.NSApplication.sharedApplication()
-    if focusable:
-        app.activateIgnoringOtherApps_(True)
-    elif app.isActive():  # showing a window must not take the keyboard away from the user's app
-        focus(foreground())
+    _may_activate(focusable)
 
 
 def give_keyboard(win):
     """Make sure typing goes to this Tk window. Returns whether it does."""
-    return AppKit.NSApplication.sharedApplication().isActive()
+    if AppKit.NSApplication.sharedApplication().isActive():
+        return True
+    _may_activate(True)
+    return False
+
+
+def make_glass(press, drag, release, cancel):
+    return None  # a nearly invisible Tk window does the job
 
 
 def _clear_window(x, y, w, h, view):

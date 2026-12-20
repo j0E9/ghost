@@ -743,6 +743,44 @@ def make_ink(root, x, y, w, h):
     return ink, ink
 
 
+class Glass:
+    """Catches the mouse for the pen. A nearly see-through window would be solid black
+    without a compositor; this one has no picture at all."""
+
+    def __init__(self, press, drag, release, cancel):
+        self.press, self.drag, self.release, self.cancel = press, drag, release, cancel
+        self.d = display.Display()
+        self.d.set_error_handler(lambda *_: None)
+        font = self.d.open_font("cursor")
+        pencil = font.create_glyph_cursor(font, 86, 87, (65535,) * 3, (0, 0, 0)) if font else X.NONE
+        self.win = self.d.screen().root.create_window(
+            0, 0, 1, 1, 0, 0, X.InputOnly, X.CopyFromParent, override_redirect=1, cursor=pencil,
+            event_mask=X.ButtonPressMask | X.ButtonReleaseMask | X.Button1MotionMask)
+
+    def show(self, x, y, w, h):
+        self.win.configure(x=x, y=y, width=w, height=h, stack_mode=X.Above)
+        self.win.map()
+        self.d.sync()
+
+    def hide(self):
+        self.win.unmap()
+        self.d.sync()
+
+    def pump(self):
+        while self.d.pending_events():
+            e = self.d.next_event()
+            if e.type == X.MotionNotify:
+                self.drag(SimpleNamespace(x_root=e.root_x, y_root=e.root_y))
+            elif e.type in (X.ButtonPress, X.ButtonRelease) and e.detail == 1:
+                act = self.press if e.type == X.ButtonPress else self.release
+                act(SimpleNamespace(x_root=e.root_x, y_root=e.root_y))
+            elif e.type == X.ButtonPress and e.detail == 3:
+                self.cancel()
+
+
+make_glass = Glass
+
+
 class Surface:
     """The dock's window."""
 

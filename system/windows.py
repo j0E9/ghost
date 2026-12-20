@@ -442,6 +442,10 @@ def give_keyboard(win):
     return True  # Tk's own focus_force is enough here
 
 
+def make_glass(press, drag, release, cancel):
+    return None  # a nearly invisible Tk window does the job
+
+
 def make_ink(root, x, y, w, h):
     """A click-through, see-through layer. Returns (layer with .lift(), canvas to draw on)."""
     ink = tk.Toplevel(root)
