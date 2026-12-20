@@ -196,6 +196,10 @@ def focus(window):
     app = window and AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(window[0])
     if not app:
         return
+    ghost = AppKit.NSApplication.sharedApplication()
+    if ghost.activationPolicy() != AppKit.NSApplicationActivationPolicyProhibited:
+        # Step back first. Doing it later makes macOS bring Finder to the front.
+        ghost.setActivationPolicy_(AppKit.NSApplicationActivationPolicyProhibited)
     wish = _focus_wish = object()
     app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
 
