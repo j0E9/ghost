@@ -1,10 +1,17 @@
+<img src="assets/ghost.png" width="96" alt="Ghost logo">
+
 # Ghost
 
 **An invisible AI assistant that lives on your Windows desktop.**
 
-Ghost has no app window and no interface. It runs quietly in the background, docked
-to your desktop. You tell it what you want, by typing or by voice, and it sees your
-screen and acts on it directly, on top of whatever apps you have open.
+Ghost has no app window, just a small logo docked at the bottom of your screen. Click it
+or press Ctrl+Alt+A and it stretches into a type box. It shows what it's doing while it
+works, turns amber when it needs your OK, then shrinks back to the logo. Tell it what you
+want, by typing or by voice, and it sees your screen and acts on it directly, on top of
+whatever apps you have open.
+
+The resting logo can be dragged along the bottom edge, hides during full-screen videos and
+games, and never appears in the screenshots Ghost takes.
 
 ## What Ghost can do today
 
@@ -54,7 +61,7 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
 
 | Keys | Action |
 |---|---|
-| Ctrl+Alt+A | Talk to Ghost (type, or press Win+H to speak) |
+| Ctrl+Alt+A, or click the logo | Talk to Ghost (type, or press Win+H to speak) |
 | Ctrl+Alt+X | **Stop** what Ghost is doing |
 | Ctrl+Alt+D | Pen mode: draw with the mouse (1–7 colours, +/- size, Esc to exit) |
 | Ctrl+Alt+Z | Undo |
@@ -63,7 +70,8 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
 
 ## Files
 
-- `ghost.py`: start here. Hotkeys, prompt box, notes and drawing.
+- `ghost.py`: start here. Hotkeys, requests and drawing.
+- `dock.py`: the logo and the animated dock.
 - `agent.py`: the AI loop and its instructions.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
 - `test_ghost.py`: tests (`.\.venv\Scripts\python.exe -m unittest`).
