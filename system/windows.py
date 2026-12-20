@@ -425,6 +425,12 @@ def _style(win, add=0, remove=0):
     user32.SetWindowLongW(h, -20, (user32.GetWindowLongW(h, -20) | add) & ~remove)
 
 
+def float_window(win, focusable=False):
+    """Call on a new Tk window, before it is shown: no frame, no taskbar button."""
+    win.withdraw()
+    win.overrideredirect(True)
+
+
 def style_window(win, through=False, focusable=False):
     """Keep a Tk window out of the taskbar and of screenshots. `through` lets clicks pass."""
     _style(win, LAYERED | TOOLWINDOW | (TRANSPARENT if through else 0) | (0 if focusable else NOACTIVATE))

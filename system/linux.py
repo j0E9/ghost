@@ -547,6 +547,12 @@ def _pass_clicks(window, boxes):
     window.shape_rectangles(shape.SO.Set, shape.SK.Input, X.Unsorted, 0, 0, boxes)
 
 
+def float_window(win, focusable=False):
+    """Call on a new Tk window, before it is shown: no frame, unknown to the window manager."""
+    win.withdraw()
+    win.overrideredirect(True)
+
+
 def style_window(win, through=False, focusable=False):
     """Set up a Tk window as part of Ghost. `through` lets clicks pass."""
     win.update_idletasks()

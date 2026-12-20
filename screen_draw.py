@@ -50,8 +50,7 @@ class ScreenDraw:
 
         # Layer 2: almost invisible mouse catcher, only shown in drawing mode.
         self.catch = tk.Toplevel(self.root)
-        self.catch.withdraw()
-        self.catch.overrideredirect(True)
+        system.float_window(self.catch, focusable=True)
         self.catch.geometry(f"{self.w}x{self.h}+{self.x0}+{self.y0}")
         self.catch.configure(bg="black", cursor="pencil")
         self.catch.attributes("-topmost", True)

@@ -174,6 +174,15 @@ def focus(window):
 
 
 def window_at(x, y):
+    failed, element = AX.AXUIElementCopyElementAtPosition(AX.AXUIElementCreateSystemWide(), x, y, None)
+    if not failed and element is not None:
+        failed, pid = AX.AXUIElementGetPid(element, None)
+        if not failed and pid != os.getpid():
+            for info in _on_screen():
+                x0, y0, x1, y1 = _rect(info)
+                if _id(info)[0] == pid and x0 <= x < x1 and y0 <= y < y1:
+                    return _id(info)
+            return pid, 0
     for info in _on_screen():
         x0, y0, x1, y1 = _rect(info)
         if _id(info)[0] != os.getpid() and x0 <= x < x1 and y0 <= y < y1 and info.get("kCGWindowLayer", 0) < LEVEL:
@@ -445,6 +454,14 @@ EVERYWHERE = (AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces | AppKit.NSWindo
 HIDES = int(platform.mac_ver()[0].split(".")[0] or 0) < 15
 
 
+def float_window(win, focusable=False):
+    """Call on a new Tk window, before it is shown: no frame, and it only takes the keyboard if it may."""
+    win.withdraw()
+    if not focusable:
+        win.tk.call("::tk::unsupported::MacWindowStyle", "style", win, "help", "noActivates")
+    win.overrideredirect(True)
+
+
 def style_window(win, through=False, focusable=False):
     """Set up a Tk window as part of Ghost. `through` lets clicks pass."""
     name = f"ghost{win.winfo_id()}"
@@ -457,8 +474,11 @@ def style_window(win, through=False, focusable=False):
             window.setCollectionBehavior_(EVERYWHERE)
             window.setLevel_(LEVEL + 1)
             window.setHasShadow_(False)
+    app = AppKit.NSApplication.sharedApplication()
     if focusable:
-        AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        app.activateIgnoringOtherApps_(True)
+    elif app.isActive():  # showing a window must not take the keyboard away from the user's app
+        focus(foreground())
 
 
 def _clear_window(x, y, w, h, view):

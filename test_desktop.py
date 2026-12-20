@@ -85,7 +85,7 @@ class DesktopTest(unittest.TestCase):
             self.wait(0.03)
             if check():
                 return
-        self.fail(f"{what}. State: {self.state()}, dock: {self.dock.kind} {self.note()!r}")
+        self.fail(f"{what}. State: {self.state()}, dock: {self.dock.kind} {self.note()!r}{self.more()}")
 
     def state(self):
         for _ in range(20):
@@ -112,9 +112,26 @@ class DesktopTest(unittest.TestCase):
         self.until(lambda: not self.app.task, f"{text!r} did not finish", 40)
         return self.note()
 
+    def show_everything(self):
+        if system.OS == "macOS":  # its screenshots leave Ghost out
+            import AppKit
+            for window in AppKit.NSApplication.sharedApplication().windows():
+                window.setSharingType_(1)
+            self.wait(0.2)
+
+    def more(self):
+        """What a Mac knows about the keyboard, for a failure message."""
+        if system.OS != "macOS":
+            return ""
+        import AppKit
+        app, front = AppKit.NSApplication.sharedApplication(), AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+        return (f" | Ghost active: {app.isActive()}, key window: {app.keyWindow()}, pid {os.getpid()}, "
+                f"front app: {front and front.processIdentifier()}, Tk focus: {self.app.root.focus_get()}")
+
     def picture(self, name):
         """Keep a screenshot for a person to look at."""
         folder = os.environ.get("GHOST_PICTURES")
+        self.show_everything()
         _, left, top, w, h = system.monitors()[0]
         image = system.grab((left, top, left + w, top + h))
         if folder:
@@ -213,7 +230,7 @@ class DesktopTest(unittest.TestCase):
             self.wait(0.02)
         self.wait(0.3)
         self.picture("typebox")
-        self.assertEqual(self.app.entry.get(), "what time is it")
+        self.assertEqual(self.app.entry.get(), "what time is it", self.more())
         system.key("enter", True)
         system.key("enter", False)
         self.until(lambda: self.note().startswith("It's "), "the request was not answered")
@@ -230,8 +247,8 @@ class DesktopTest(unittest.TestCase):
         x, y = int(self.dock.x + (x0 + x1) / 2), int(self.dock.y + (y0 + y1) / 2)
         self.picture("logo")
         box = (x - 30, y - 30, x + 30, y + 30)
-        self.assertGreater(len(set(system.grab(box).resize((20, 20)).getdata())) if not
-                           self.dock.surface.hidden_from_capture else 99, 10, "the logo is not visible")
+        if system.OS != "Windows":  # there it is left out of every screenshot
+            self.assertGreater(len(system.grab(box).getcolors(10_000)), 10, "the logo is not visible")
         system.set_cursor(x, y)
         self.wait(0.4)
         system.button("left", True)

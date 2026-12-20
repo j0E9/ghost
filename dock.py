@@ -228,8 +228,7 @@ class Dock:
         self.mood.target = 1.0 if asking else 0.0
         self.seen.target = 1.0
         win = self.content = tk.Toplevel(self.root)
-        win.withdraw()
-        win.overrideredirect(True)
+        system.float_window(win, focusable=focus)
         win.configure(bg=BODY)
         win.attributes("-topmost", True)
         win.attributes("-alpha", 0.0)
