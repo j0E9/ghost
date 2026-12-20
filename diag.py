@@ -1,34 +1,30 @@
 import sys, time, os, subprocess
 sys.path.insert(0, ".")
+which = sys.argv[1]
 import tkinter as tk, system
 from system import linux
-from Xlib import X
-p = subprocess.Popen([sys.executable, "-c", "import tkinter as tk\nr=tk.Tk(); r.geometry('500x300+100+100'); r.configure(bg='white'); r.mainloop()"]); time.sleep(2)
-def names(wid):
-    w = linux._window(wid); return hex(wid), linux.window_rect(wid), linux._property(w, "_NET_FRAME_EXTENTS"), linux._property(w, "_NET_WM_STATE"), system.window_pid(wid)
-print("composited", linux._composited(), "supported", [a for a in ("_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST") if linux._property(linux._root(), a)])
-for wid in linux._property(linux._root(), "_NET_CLIENT_LIST_STACKING"): print("  client", names(wid))
-f = system.foreground(); print("foreground", f and names(f), "at", system.window_at(300, 250), "target", p.pid, flush=True)
-r = tk.Tk(); r.withdraw()
+if which == "cut": linux._composited = lambda: False
+import ghost
+ghost.Listener.start = lambda self: None
+print("==", which, "composited at start", linux._composited(), flush=True)
+app = ghost.Ghost(); d = app.dock
 def run(s):
     end = time.time() + s
-    while time.time() < end: r.update(); time.sleep(.005)
-def colour(x, y): return system.grab((x, y, x + 4, y + 4)).getpixel((1, 1))
-ink, c = system.make_ink(r, 0, 0, 1600, 900)
-c.create_line(200, 250, 400, 250, fill="#ff00ff", width=12); run(.6)
-def state(): 
-    a = ink.layer.win.get_attributes(); g = ink.layer.win.get_geometry(); return a.map_state, g.x, g.y, g.width, g.height, g.depth
-print("line", colour(300, 248), state(), [hex(w.id) for w in linux._root().query_tree().children[-4:]], hex(ink.layer.win.id), flush=True)
-c.create_line(200, 270, 400, 270, fill="#ff00ff", width=12); run(.6); print("second line", colour(300, 268), "first", colour(300, 248), flush=True)
-ink.lift(); run(.4); print("lifted", colour(300, 268), flush=True)
-ink.layer.win.unmap(); ink.layer.d.sync(); run(.3); ink.layer.win.map(); ink.layer.d.sync(); run(.4); print("mapped again", colour(300, 268), flush=True)
-c.repaint((0, 0, 1600, 900)); run(.4); print("painted again", colour(300, 268), flush=True)
-def test(name, w, h, shape=True, names=True):
-    real = linux._pass_clicks
-    if not shape: linux._pass_clicks = lambda *a: None
-    l = linux._Layer(600, 100, w, h); linux._pass_clicks = real
-    from PIL import Image
-    l.show(True); time.sleep(.2); l.put(Image.new("RGBA", (w, h), (255, 0, 255, 255)), 0, 0); time.sleep(.5)
-    print(name, colour(620, 120), flush=True); l.show(False); time.sleep(.2)
-test("small layer", 200, 100); test("small, takes clicks", 200, 100, shape=False); test("nearly full", 1590, 890); 
-p.kill(); os._exit(0)
+    while time.time() < end: app.root.update(); time.sleep(.004)
+def look():
+    x0, y0, x1, y1 = d.body_box(d.w.value, d.h.value)
+    box = [int(v) for v in (d.x + x0, d.y + y0, d.x + x0 + 60, d.y + y1)]
+    return len(system.grab(box).getcolors(100000))
+def own():
+    l = d.surface.layer; g = l.win.get_geometry(); a = l.win.get_attributes()
+    img = l.win.get_image(0, 0, g.width, g.height, 2, 0xffffffff).data
+    return dict(cut=l.cut, mapped=a.map_state, at=(g.x, g.y, g.width, g.height, g.depth), biggest=max(img))
+run(2); print("waking", look(), own(), "composited now", linux._composited(), flush=True)
+run(4); print("rest", look(), flush=True)
+app.surface.create_line(300, 600, 500, 600, fill="#ff00ff", width=12); run(.6)
+print("line", system.grab((400, 600, 402, 602)).getpixel((0, 0)), flush=True)
+app.surface.create_line(300, 640, 500, 640, fill="#ff00ff", width=12); run(.6)
+print("line 2", system.grab((400, 640, 402, 642)).getpixel((0, 0)), flush=True)
+l = d.surface.layer
+l.win.unmap(); l.d.sync(); run(.3); l.win.map(); l.d.sync(); d.last_frame = None; run(.6); print("dock mapped again", look(), flush=True)
+os._exit(0)
