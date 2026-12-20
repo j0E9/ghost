@@ -26,6 +26,28 @@ games, and never appears in the screenshots Ghost takes.
   sketches the answer stroke by stroke on a transparent, click-through overlay.
 - **Let you draw too.** A built-in pen for drawing over anything with the mouse.
 
+## Without Claude
+
+These run on your PC at once, with no API key and no cost. Type them, or say "Hey Ghost" first.
+
+| Say | What happens |
+|---|---|
+| "Open Notepad", "open youtube.com" | Opens an app or a website |
+| "Scroll down", "scroll up a little", "scroll to the top" | Scrolls the window you're in |
+| "Press Enter", "press control S", "press tab 3 times" | Presses keys |
+| "Type hello there" | Types it word for word. Use "type exactly ..." if Ghost thinks it's a job for Claude |
+| "Copy that", "paste", "undo", "save", "select all", "new tab", "go back", "refresh" | Uses the usual shortcut |
+| "Volume up", "mute", "unmute", "pause", "next song" | Controls sound and media |
+| "Minimise / maximise / restore / close this window", "show desktop" | Manages windows |
+| "Take a screenshot" | Saves this monitor to Pictures\\Screenshots |
+| "Read my screen", "copy this window" | Shows or copies the exact words (OCR), without explaining them |
+| "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
+| "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |
+
+The whole request has to fit one of these. Anything else, such as "open Notepad and write a
+list", goes to Claude. Commands follow the same safety checks: Ghost still asks before typing
+in a terminal, for example.
+
 ## Talking to Ghost
 
 Say **"Hey Ghost"** and what you want in one go: "Hey Ghost, open Notepad". Or say just "Hey
@@ -38,7 +60,7 @@ it starts, so you can stop it if it misheard.
   person cannot approve anything.
 - **Ctrl+Alt+M** turns the microphone off and on. The green dot on the logo means it is on.
 - **Private:** speech is turned into text on your PC. Nothing is recorded to disk, and only
-  what you say to Ghost goes to Claude. It understands English.
+  requests beyond the built-in commands go to Claude. It understands English.
 
 Anyone in the room, or a video, can say "Hey Ghost" too. Turn the microphone off when that
 matters.
@@ -65,7 +87,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe voice.py --download   # speech model, 484 MB, once
 ```
 
-Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHROPIC_API_KEY`.
+The commands under "Without Claude" work right away. For everything else, give Ghost API credentials with `ant auth login`, or set `ANTHROPIC_API_KEY`.
 
 ## Run
 
@@ -90,6 +112,7 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
 
 - `ghost.py`: start here. Hotkeys, requests and drawing.
 - `dock.py`: the logo and the animated dock.
+- `commands.py`: the built-in commands that need no AI.
 - `agent.py`: the AI loop and its instructions.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
 - `reader.py`: reads text on the screen (OCR).
@@ -99,7 +122,8 @@ Ghost uses Claude. Give it API credentials with `ant auth login`, or set `ANTHRO
 
 ## Notes
 
-- Ghost sends a screenshot to the Claude API with your request and after each step. It shows
+- For anything beyond the built-in commands, Ghost sends a screenshot to the Claude API with
+  your request and after each step. It shows
   one monitor, the one you're working on, unless Ghost needs to look at another. Close
   anything private first.
 - Longer jobs take more steps, so they cost more than a single drawing.

@@ -8,6 +8,7 @@ Say "Hey Ghost" and what you want, or press Ctrl+Alt+A or click the logo and typ
     "open Notepad and write a shopping list"
     "circle the close button"
     "what is on my screen?"
+Simple ones such as "open Notepad", "scroll down" or "volume up" run without Claude (commands.py).
 
 Hotkeys:
   Ctrl+Alt+A   ask Ghost
@@ -17,8 +18,8 @@ Hotkeys:
   Ctrl+Alt+Z   undo last drawing      Ctrl+Alt+C   clear all
   Ctrl+Alt+Q   quit
 
-Needs: pip install -r requirements.txt, plus Claude API credentials
-(`ant auth login`, or set ANTHROPIC_API_KEY).
+Needs: pip install -r requirements.txt. Anything beyond the built-in commands also needs
+Claude API credentials (`ant auth login`, or set ANTHROPIC_API_KEY).
 """
 
 import math
@@ -27,12 +28,16 @@ import threading
 import time
 import tkinter as tk
 
+import commands
 import control
 from agent import Agent
 from control import Desktop, Stopped
 from dock import ASKING, BODY, DIM, TEXT, Dock, button
 from screen_draw import ScreenDraw
 from voice import Listener, interpret
+
+
+NO_SIGN_IN = "No Claude API sign-in: run `ant auth login` or set ANTHROPIC_API_KEY."
 
 
 def explain(error):
@@ -48,15 +53,15 @@ def explain(error):
         return "Could not reach Claude. Check your internet connection."
     text = f"{type(error).__name__}: {error}"
     if any(word in text.lower() for word in ("authentication", "api_key", "credentials")):
-        return "No Claude API sign-in: run `ant auth login` or set ANTHROPIC_API_KEY."
+        return NO_SIGN_IN
     return text[:300]
 
 
 class Task:
     """One request. Runs on its own thread; everything visible goes through app.q."""
 
-    def __init__(self, app, request, monitor):
-        self.app, self.request = app, request
+    def __init__(self, app, request, monitor, command=None):
+        self.app, self.request, self.command = app, request, command
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
         self.thread = threading.Thread(target=self.work, daemon=True)
@@ -70,12 +75,25 @@ class Task:
             self.desktop.check()
 
     def work(self):
+        reason = "I need Claude for that"
         try:
+            if self.command:
+                try:
+                    return self.post(self.app.finish, commands.run(self.command, self.desktop, self), 2000)
+                except commands.NotMine as e:
+                    reason = str(e)
+                    self.status("Thinking")
+                except Stopped:
+                    raise
+                except Exception as e:
+                    return self.post(self.app.finish, str(e)[:300])
             note = Agent(self.app.make_client(), self.desktop, self).run(self.request)
         except Stopped:
             return
         except Exception as e:
             note = explain(e)
+            if note == NO_SIGN_IN:
+                note = f'{reason}. {NO_SIGN_IN} Say "help" for what I can do without it.'
         self.post(self.app.finish, note)
 
     # -- what the agent can ask of the screen --
@@ -98,6 +116,9 @@ class Task:
 
     def copy(self, text):
         self.post(self.app.copy, text)
+
+    def clear(self):
+        self.post(self.app.clear)
 
     def draw(self, items, desktop):
         done = threading.Event()
@@ -220,9 +241,9 @@ class Ghost(ScreenDraw):
         self.jobs.clear()
         self.flash("Stopped", 2000)
 
-    def finish(self, note):
+    def finish(self, note, least=5000):
         self.task = None
-        self.flash(note, max(5000, len(note) * 70))
+        self.flash(note, max(least, len(note) * 70))
 
     def quit(self):
         self.ears.close()
@@ -337,7 +358,8 @@ class Ghost(ScreenDraw):
         self.close_prompt()
         if not text:
             return
-        self.task = Task(self, text, self.monitor)
+        command = commands.parse(text, spoken)
+        self.task = Task(self, text, self.monitor, command)
         if spoken:
             # Show what was heard for a moment, in time to stop a misheard request.
             def build(f):
@@ -345,10 +367,11 @@ class Ghost(ScreenDraw):
                 self.label(f, 'Say "stop" or press Ctrl+Alt+X to cancel', 9, DIM).pack(anchor="w")
             self.dock.show("heard", build)
         else:
-            self.show_status("Thinking")
+            self.show_status("On it" if command else "Thinking")
         task = self.task
         # Typed: just let the app underneath come back to the front first.
-        self.root.after(1800 if spoken else 200, lambda: self.task is task and task.thread.start())
+        wait = 200 if not spoken else 600 if command and command.quick else 1800
+        self.root.after(wait, lambda: self.task is task and task.thread.start())
 
     # ---- animated drawing ----
     def start_drawing(self, items, place=(0, 0, 1, 1), done=None):
