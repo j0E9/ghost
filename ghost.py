@@ -1,5 +1,5 @@
 """
-Ghost - an invisible AI assistant that lives on your Windows desktop.
+Ghost - an invisible AI assistant that lives on your desktop (Windows, macOS, Linux).
 
 No app window: just a small logo docked at the bottom of the screen. Ask for something
 and Ghost looks at your screen and does it: draws, opens apps, clicks, types.
@@ -10,7 +10,7 @@ Say "Hey Ghost" and what you want, or press Ctrl+Alt+A or click the logo and typ
     "what is on my screen?"
 Simple ones such as "open Notepad", "scroll down" or "volume up" run without Claude (commands.py).
 
-Hotkeys:
+Hotkeys (on a Mac, Alt is the Option key):
   Ctrl+Alt+A   ask Ghost
   Ctrl+Alt+X   STOP whatever Ghost is doing
   Ctrl+Alt+M   microphone on / off
@@ -30,6 +30,7 @@ import tkinter as tk
 
 import commands
 import control
+import system
 from agent import Agent
 from control import Desktop, Stopped
 from dock import ASKING, BODY, DIM, TEXT, Dock, button
@@ -64,19 +65,28 @@ class Task:
         self.app, self.request, self.command = app, request, command
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
+        self.window = app.user_window
         self.thread = threading.Thread(target=self.work, daemon=True)
 
     def post(self, fn, *args):
         # Ignored if the user has stopped this task in the meantime.
         self.app.q.put(("call", lambda: self.app.task is self and fn(*args)))
 
-    def wait_for(self, event):
+    def wait_until(self, event):
         while not event.wait(0.05):
             self.desktop.check()
+
+    def wait_for(self, window):
+        """Ghost has just had the keyboard or a click. Let the user's app get it back first."""
+        end, steady = time.monotonic() + 1.5, 0
+        while window and steady < 3 and time.monotonic() < end:
+            steady = steady + 1 if system.foreground() == window else 0
+            self.desktop.sleep(0.03)
 
     def work(self):
         reason = "I need Claude for that"
         try:
+            self.wait_for(self.window)
             if self.command:
                 try:
                     return self.post(self.app.finish, commands.run(self.command, self.desktop, self), 2000)
@@ -103,15 +113,16 @@ class Task:
     def approve(self, question):
         if len(question) > 300:  # it must fit on the card in full
             raise ValueError("Ask in one short sentence (under 300 characters)")
-        window, (x, y) = control.user32.GetForegroundWindow(), control.cursor_position()
+        window, (x, y) = system.foreground(), system.cursor()
         answered, answer = threading.Event(), []
         self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()))
-        self.wait_for(answered)
+        self.wait_until(answered)
         # Put focus and mouse back where they were before the user clicked.
-        control.user32.SetCursorPos(x, y)
-        if control.user32.GetForegroundWindow() != window:
-            control.user32.SetForegroundWindow(window)
+        system.set_cursor(x, y)
+        if window:  # always: the system may still be about to move the focus elsewhere
+            system.focus(window)
         self.desktop.sleep(0.2)
+        self.wait_for(window)
         return answer[0]
 
     def copy(self, text):
@@ -125,7 +136,7 @@ class Task:
         place = (desktop.left - self.app.x0, desktop.top - self.app.y0,
                  desktop.mw / desktop.w, desktop.mh / desktop.h)
         self.post(self.app.start_drawing, items, place, done)
-        self.wait_for(done)
+        self.wait_until(done)
 
 
 class Ghost(ScreenDraw):
@@ -144,9 +155,16 @@ class Ghost(ScreenDraw):
         super().__init__()
         self.dock = Dock(self.root, self.open_prompt, self.monitor)
         self.flash("Waking up...", 4000)
+        self.stay_on_top()
         self.ears = self.dock.mic = Listener(
             lambda text: self.q.put(("heard", text)), lambda *state: self.q.put(("ears", state)))
         self.ears.start()
+
+    def stay_on_top(self):
+        if system.tend():
+            self.ink.lift()
+            self.dock.lift()
+        self.root.after(500, self.stay_on_top)
 
     def make_client(self):
         import anthropic
@@ -185,7 +203,7 @@ class Ghost(ScreenDraw):
         if state == "on":
             self.flash('I\'m listening. Say "Hey Ghost" and what you need', 4000)
         else:
-            self.flash(f"{message}. Ctrl+Alt+A still works.", 8000)
+            self.flash(f"{message}. {system.CHORD}+A still works.", 8000)
 
     def toggle_mic(self):
         if self.ears.running:
@@ -193,7 +211,7 @@ class Ghost(ScreenDraw):
             if self.dock.kind == "listening":
                 self.dock.rest()
             if not self.task and self.dock.kind != "prompt":
-                self.flash("Microphone off. Ctrl+Alt+M turns it back on", 3000)
+                self.flash(f"Microphone off. {system.CHORD}+M turns it back on", 3000)
         else:
             self.ears.start()
 
@@ -254,8 +272,8 @@ class Ghost(ScreenDraw):
         super().quit()
 
     # ---- what the dock turns into ----
-    def label(self, parent, text, size=11, color=TEXT, font="Segoe UI"):
-        return tk.Label(parent, text=text, bg=BODY, fg=color, font=(font, size), bd=0,
+    def label(self, parent, text, size=11, color=TEXT, bold=False):
+        return tk.Label(parent, text=text, bg=BODY, fg=color, font=system.font(size, bold), bd=0,
                         wraplength=self.dock.px(460), justify="left")
 
     def flash(self, text, ms=2000):
@@ -271,8 +289,8 @@ class Ghost(ScreenDraw):
             row = tk.Frame(f, bg=BODY, width=self.dock.px(330), height=self.dock.px(24))
             row.pack_propagate(False)  # fixed size, so the dock holds still between steps
             row.pack()
-            self.label(row, "Ctrl+Alt+X to stop", 9, DIM).pack(side="right")
-            self.status_text = tk.Label(row, text=text, bg=BODY, fg=TEXT, font=("Segoe UI", 11), anchor="w")
+            self.label(row, system.CHORD + "+X to stop", 9, DIM).pack(side="right")
+            self.status_text = tk.Label(row, text=text, bg=BODY, fg=TEXT, font=system.font(11), anchor="w")
             self.status_text.pack(side="left", fill="x", expand=True)
         self.dock.show("status", build)
 
@@ -288,7 +306,7 @@ class Ghost(ScreenDraw):
         self.refuse = lambda: choose(False)
 
         def build(f):
-            self.label(f, "Is this okay?", 9, "#ffc861", "Segoe UI Semibold").pack(anchor="w")
+            self.label(f, "Is this okay?", 9, "#ffc861", bold=True).pack(anchor="w")
             self.label(f, question, 12).pack(anchor="w", pady=(2, 12))
             row = tk.Frame(f, bg=BODY)
             row.pack(anchor="e")
@@ -305,14 +323,14 @@ class Ghost(ScreenDraw):
         if self.task:
             return False  # the dock is already showing what Ghost is doing
         if not self.can_stop:
-            self.flash("Another app is using Ctrl+Alt+X, my stop key, so I won't take control. "
-                       "Close that app and restart me.", 8000)
+            self.flash(system.cannot_control() or f"Another app is using {system.CHORD}+X, my stop key, so I "
+                       "won't take control. Close that app and restart me.", 8000)
             return False
+        self.set_mode(False)
         if self.dock.kind != "prompt":
-            self.user_window = control.user32.GetForegroundWindow()
+            self.user_window = system.foreground()
             self.monitor = control.active_monitor()
             self.dock.set_monitor(self.monitor)
-        self.set_mode(False)
         return True
 
     def open_prompt(self):
@@ -327,13 +345,13 @@ class Ghost(ScreenDraw):
             row = tk.Frame(f, bg=BODY, width=px(520), height=px(34))
             row.pack_propagate(False)
             row.pack()
-            self.label(row, "Win+H to speak", 9, DIM).pack(side="right", padx=(10, 0))
-            entry = self.entry = tk.Entry(row, font=("Segoe UI", 14), bg=BODY, fg=TEXT, bd=0,
+            self.label(row, system.DICTATION or "Enter to send", 9, DIM).pack(side="right", padx=(10, 0))
+            entry = self.entry = tk.Entry(row, font=system.font(14), bg=BODY, fg=TEXT, bd=0,
                                           insertbackground="#6ef0ff", insertwidth=2, relief="flat",
                                           highlightthickness=0, selectbackground="#7c5cff")
             entry.pack(side="left", fill="both", expand=True)
             hint = tk.Label(entry, text="What can I do for you?", bg=BODY, fg=DIM,
-                            font=("Segoe UI", 14), bd=0, cursor="xterm")
+                            font=system.font(14), bd=0, cursor="xterm")
             hint.place(x=3, rely=.5, anchor="w")
             hint.bind("<Button-1>", lambda e: entry.focus_set())
             typed = entry.typed = tk.StringVar(entry)
@@ -344,14 +362,23 @@ class Ghost(ScreenDraw):
             entry.bind("<Escape>", lambda e: self.close_prompt())
         self.dock.show("prompt", build, clickable=True, focus=True)
         # Take the keyboard right away, so nothing typed during the animation is lost.
+        self.take_keyboard(self.entry)
+
+    def take_keyboard(self, entry, tries=8):
+        """Some systems refuse the keyboard until the window is really on screen, so ask again."""
+        if self.dock.kind != "prompt" or entry is not self.entry:
+            return
         self.dock.content.focus_force()
-        self.entry.focus_set()
+        ready = system.give_keyboard(self.dock.content)
+        entry.focus_set()
+        if tries and not (ready and self.root.focus_get() is entry):
+            self.root.after(60, lambda: self.take_keyboard(entry, tries - 1))
 
     def close_prompt(self):
         if self.dock.kind == "prompt":
             self.dock.rest()
             if self.user_window:  # back to the app the user was in
-                control.user32.SetForegroundWindow(self.user_window)
+                system.focus(self.user_window)
 
     def submit(self, text, spoken=False):
         text = text.strip()
@@ -359,12 +386,16 @@ class Ghost(ScreenDraw):
         if not text:
             return
         command = commands.parse(text, spoken)
+        problem = system.cannot_control()
+        if problem and not (command and command.name in commands.HARMLESS):
+            self.flash(problem + '. Say "help" for what I can do.', 10000)
+            return
         self.task = Task(self, text, self.monitor, command)
         if spoken:
             # Show what was heard for a moment, in time to stop a misheard request.
             def build(f):
                 self.label(f, f"\u201c{text}\u201d", 12).pack(anchor="w")
-                self.label(f, 'Say "stop" or press Ctrl+Alt+X to cancel', 9, DIM).pack(anchor="w")
+                self.label(f, f'Say "stop" or press {system.CHORD}+X to cancel', 9, DIM).pack(anchor="w")
             self.dock.show("heard", build)
         else:
             self.show_status("On it" if command else "Thinking")
@@ -420,7 +451,7 @@ class Ghost(ScreenDraw):
             elif kind == "text":
                 tag, p, color, size, text = job
                 self.surface.create_text(*p, text=text, fill=color, tags=tag,
-                                         font=("Segoe UI", -max(10, int(size)), "bold"))
+                                         font=(system.font(10)[0], -max(10, int(size)), "bold"))
             else:
                 job[0].set()
         self.root.after(12, self.animate)

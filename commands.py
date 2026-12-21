@@ -6,22 +6,24 @@ parse() recognises a phrase only when it fits from start to end. Anything else, 
 fit (NotMine), for example "open the pod bay doors".
 """
 
-import ctypes
 import os
 import re
 import time
-from ctypes import wintypes
 from typing import NamedTuple
 from urllib.parse import quote_plus
 
 import control
 import reader
-from control import user32
+import system
 
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
         'and tell the time. Try "open Notepad", "type hello" or "read my screen".')
+
+
+# These work even where Ghost may not control other apps (see system.cannot_control).
+HARMLESS = {"help", "time", "date", "clear", "open", "visit", "media"}
 
 
 class NotMine(Exception):
@@ -41,13 +43,11 @@ DOMAIN = re.compile(r"(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|co
                     r"(?:/[^\s]*)?", re.I)
 SITES = {"youtube": "youtube.com", "google": "google.com", "gmail": "mail.google.com",
          "github": "github.com", "wikipedia": "wikipedia.org", "google maps": "google.com/maps"}
-APPS = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "files": "File Explorer",
-        "my files": "File Explorer", "explorer": "File Explorer", "browser": "Microsoft Edge"}
-SPOKEN_KEYS = {"control": "ctrl", "windows": "win", "page down": "page_down", "page up": "page_up",
+SPOKEN_KEYS = {"control": "ctrl", "windows": "win", "command": "cmd", "option": "alt", "page down": "page_down", "page up": "page_up",
                "caps lock": "caps_lock", "space bar": "space", "spacebar": "space", "back space": "backspace",
                "down arrow": "down", "up arrow": "up", "left arrow": "left", "right arrow": "right"}
 
-# phrase -> shortcut
+# phrase -> shortcut, as on Windows; system.SHORTCUTS translates them
 SHORTCUTS = {
     "copy|copy (?:this|that|it)": "ctrl+c", "paste|paste (?:this|that|it|here)": "ctrl+v",
     "cut|cut (?:this|that|it)": "ctrl+x", "undo|undo (?:this|that|it)": "ctrl+z",
@@ -60,16 +60,15 @@ SHORTCUTS = {
     "(?:scroll |go )?(?:to )?the (?:bottom|end)(?: of the page)?": "ctrl+end",
     "page down": "page_down", "page up": "page_up",
 }
-# phrase -> virtual keys for Windows itself, whatever app is in front
-SYSTEM_KEYS = {
-    "(?:turn )?(?:the )?volume up|turn (?:the volume|it) up|louder": ("Volume up", [0xAF] * 5),
-    "(?:turn )?(?:the )?volume down|turn (?:the volume|it) down|quieter": ("Volume down", [0xAE] * 5),
-    # The mute key is a switch. Volume up always unmutes, so start from there.
-    "mute|mute (?:the )?(?:sound|volume|pc|computer)": ("Muted", [0xAF, 0xAE, 0xAD]),
-    "unmute|unmute (?:the )?(?:sound|volume|pc|computer)": ("Sound on", [0xAF, 0xAE]),
-    "(?:play|pause|resume)(?: (?:the |this )?(?:music|song|video))?": ("Pressed play / pause", [0xB3]),
-    "(?:next|skip)(?: (?:the |this )?(?:song|track))": ("Next track", [0xB0]),
-    "previous (?:song|track)": ("Previous track", [0xB1]),
+# phrase -> (note, action) for the computer itself, whatever app is in front
+MEDIA = {
+    "(?:turn )?(?:the )?volume up|turn (?:the volume|it) up|louder": ("Volume up", "volume_up"),
+    "(?:turn )?(?:the )?volume down|turn (?:the volume|it) down|quieter": ("Volume down", "volume_down"),
+    "mute|mute (?:the )?(?:sound|volume|pc|computer)": ("Muted", "mute"),
+    "unmute|unmute (?:the )?(?:sound|volume|pc|computer)": ("Sound on", "unmute"),
+    "(?:play|pause|resume)(?: (?:the |this )?(?:music|song|video))?": ("Pressed play / pause", "play_pause"),
+    "(?:next|skip)(?: (?:the |this )?(?:song|track))": ("Next track", "next"),
+    "previous (?:song|track)": ("Previous track", "previous"),
 }
 WINDOW = {
     "minimi[sz]e": "minimise", "maximi[sz]e": "maximise", "restore": "restore", "close": "close",
@@ -147,16 +146,16 @@ def parse(text, spoken=False):
     if found := fits(r"scroll (up|down|left|right)(?: (a little|a bit|a lot))?" + COUNT):
         amount = {"a little": 2, "a bit": 2, "a lot": 15}.get(found[2], 6) * count_of(found[3])
         return Command("scroll", (found[1], amount), True)
-    for phrase, (note, keys) in SYSTEM_KEYS.items():
+    for phrase, action in MEDIA.items():
         if fits(phrase):
-            return Command("system_keys", (note, keys), True)
+            return Command("media", action, True)
     for phrase, keys in SHORTCUTS.items():
         if fits(phrase):
-            return Command("key", (keys, 1))
+            return Command("shortcut", keys)
     if fits(r"(?:show|go to) (?:the |my )?desktop"):
-        return Command("system_keys", ("Here's your desktop", "win+d"))
+        return Command("desktop")
     if fits(r"switch (?:windows?|apps?)"):
-        return Command("system_keys", ("Switched", "alt+tab"))
+        return Command("switch")
     for verb, action in WINDOW.items():
         if fits(verb + r" (?:the |this |my )?(?:current )?(?:window|app)"):
             return Command("window", action)
@@ -181,39 +180,26 @@ def parse(text, spoken=False):
 
 
 # ---- Doing it ------------------------------------------------------------
-user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-
-
 def front_window():
     """The window the user is working in. Never the desktop, the taskbar or Ghost."""
-    hwnd = user32.GetForegroundWindow()
-    name = ctypes.create_unicode_buffer(64)
-    pid = wintypes.DWORD()
-    if hwnd:
-        user32.GetClassNameW(hwnd, name, 64)
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    if not hwnd or pid.value == os.getpid() or name.value in (
-            "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+    window = system.foreground()
+    if not window or system.window_pid(window) == os.getpid() or system.is_desktop(window):
         raise ValueError("No window is in front. Click the one you mean, then ask again")
-    return hwnd
+    return window
 
 
-def window_area(hwnd, desktop):
+def window_area(window, desktop):
     """The part of a window that is on this monitor: (left, top, right, bottom)."""
-    r = wintypes.RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(r))
-    box = (max(r.left, desktop.left), max(r.top, desktop.top),
-           min(r.right, desktop.left + desktop.mw), min(r.bottom, desktop.top + desktop.mh))
+    x0, y0, x1, y1 = system.window_rect(window)
+    box = (max(x0, desktop.left), max(y0, desktop.top),
+           min(x1, desktop.left + desktop.mw), min(y1, desktop.top + desktop.mh))
     if box[2] - box[0] < 8 or box[3] - box[1] < 8:
         raise ValueError("I can't see that window on this screen")
     return box
 
 
 def open_app(target):
-    name = APPS.get(target.lower(), target)
+    name = system.APPS.get(target.lower(), target)
     try:
         found = control.find_app(name, control.installed_apps())
         # "it" is inside "Git GUI"; only whole words count.
@@ -226,12 +212,6 @@ def open_app(target):
         raise NotMine(f"I couldn't find one app called \u201c{target}\u201d"
                       + (f" (close: {close})" if close and close != "nothing similar" else ""))
     return control.open_target(found)
-
-
-def pictures_folder():
-    buf = ctypes.create_unicode_buffer(260)
-    ctypes.windll.shell32.SHGetFolderPathW(None, 0x27, None, 0, buf)  # CSIDL_MYPICTURES
-    return buf.value or os.path.expanduser("~")
 
 
 def run(command, desktop, ui):
@@ -263,44 +243,44 @@ def run(command, desktop, ui):
         front_window()
         act("type", {"text": arg})
         return "Typed"
-    if name == "key":
+    if name in ("key", "shortcut"):
         front_window()
+        if name == "shortcut":
+            arg = system.SHORTCUTS.get(arg, arg), 1
         act("key", {"text": arg[0], "repeat": arg[1]})
         return "Pressed " + arg[0].replace("_", " ") + (f" {arg[1]} times" if arg[1] > 1 else "")
-    if name == "system_keys":
-        note, keys = arg
-        if isinstance(keys, str):
-            desktop.perform("key", {"text": keys})
-        else:
-            for vk in keys:
-                desktop.check()
-                with control.Held([vk]):
-                    time.sleep(0.02)
-                desktop.sleep(0.03)
-        return note
+    if name == "media":
+        system.media(arg[1])
+        return arg[0]
+    if name == "desktop":
+        system.show_desktop()
+        return "Here's your desktop"
+    if name == "switch":
+        desktop.perform("key", {"text": system.SWITCH})
+        return "Switched"
     if name == "scroll":
         direction, amount = arg
-        hwnd = front_window()
+        window = front_window()
         # The wheel goes to whatever is under the mouse, so it has to be over the right window.
-        if user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(*control.cursor_position())), 2) != hwnd:
-            x0, y0, x1, y1 = window_area(hwnd, desktop)
-            user32.SetCursorPos((x0 + x1) // 2, (y0 + y1) // 2)
+        if system.window_at(*system.cursor()) != window:
+            x0, y0, x1, y1 = window_area(window, desktop)
+            system.set_cursor((x0 + x1) // 2, (y0 + y1) // 2)
             desktop.sleep(0.05)
         desktop.perform("scroll", {"scroll_direction": direction, "scroll_amount": amount})
         return "Scrolled " + direction
     if name == "window":
-        hwnd = front_window()
+        window = front_window()
         if arg == "close":
             gate = desktop.needs_approval("key", {"text": "alt+f4"})
             if gate and not ui.approve(gate[1]):
                 raise PermissionError("Okay, I left it alone")
-            user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE: the app can still ask to save
+            system.window_action(window, "close")  # the app can still ask to save
             return "Asked the window to close"
-        user32.ShowWindow(hwnd, {"minimise": 6, "maximise": 3, "restore": 9}[arg])
+        system.window_action(window, arg)
         return arg.capitalize() + "d"
     screen = (desktop.left, desktop.top, desktop.left + desktop.mw, desktop.top + desktop.mh)
     if name == "screenshot":
-        folder = os.path.join(pictures_folder(), "Screenshots")
+        folder = os.path.join(system.pictures_folder(), "Screenshots")
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, time.strftime("Ghost %Y-%m-%d %H.%M.%S.png"))
         control.grab(screen).save(path)

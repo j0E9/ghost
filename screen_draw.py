@@ -23,120 +23,43 @@ While drawing mode is ON:
   Z / C        undo / clear
   Esc          leave drawing mode
 
-Needs only Python 3 on Windows (tkinter + ctypes are built in).
+On a Mac, Alt is the Option key.
 """
 
-import ctypes
 import queue
-import threading
 import tkinter as tk
-from ctypes import wintypes
 
-user32 = ctypes.windll.user32
+import system
 
-# Use real pixels on high-DPI screens so the overlay lines up with the mouse.
-try:
-    ctypes.windll.shcore.SetProcessDpiAwareness(2)
-except Exception:
-    try:
-        user32.SetProcessDPIAware()
-    except Exception:
-        pass
-
-KEY = "#010101"  # this colour becomes fully transparent
 COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#32ade6", "#0a60ff", "#ff2dff", "#ffffff"]
-
-# ---- Win32 helpers -------------------------------------------------------
-GWL_EXSTYLE = -20
-WS_EX_LAYERED = 0x00080000
-WS_EX_TRANSPARENT = 0x00000020
-WS_EX_TOOLWINDOW = 0x00000080  # keep it out of Alt+Tab / taskbar
-WS_EX_NOACTIVATE = 0x08000000
-
-MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x1, 0x2, 0x4000
-WM_HOTKEY = 0x0312
-
-user32.GetWindowLongW.restype = ctypes.c_long
-user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.SetWindowLongW.restype = ctypes.c_long
-user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-user32.GetParent.restype = wintypes.HWND
-user32.GetParent.argtypes = [wintypes.HWND]
-
-
-def hwnd_of(win):
-    win.update_idletasks()
-    return user32.GetParent(win.winfo_id())
-
-
-def add_exstyle(win, flags):
-    h = hwnd_of(win)
-    user32.SetWindowLongW(h, GWL_EXSTYLE, user32.GetWindowLongW(h, GWL_EXSTYLE) | flags)
-
-
-def remove_exstyle(win, flags):
-    h = hwnd_of(win)
-    user32.SetWindowLongW(h, GWL_EXSTYLE, user32.GetWindowLongW(h, GWL_EXSTYLE) & ~flags)
-
-
-def virtual_screen():
-    # Covers all monitors.
-    return (user32.GetSystemMetrics(76), user32.GetSystemMetrics(77),
-            user32.GetSystemMetrics(78), user32.GetSystemMetrics(79))
-
-
-def hotkey_thread(out_q, stop_evt, hotkeys):
-    for i, (letter, name) in enumerate(hotkeys.items(), 1):
-        if not user32.RegisterHotKey(None, i, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, ord(letter)):
-            out_q.put(("warn", f"Ctrl+Alt+{letter} is taken by another app"))
-            out_q.put(("hotkey_taken", name))
-    names = dict(enumerate(hotkeys.values(), 1))
-    msg = wintypes.MSG()
-    while not stop_evt.is_set() and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-        if msg.message == WM_HOTKEY:
-            out_q.put((names.get(msg.wParam, ""), None))
-    for i in names:
-        user32.UnregisterHotKey(None, i)
-
 
 # ---- App -----------------------------------------------------------------
 class ScreenDraw:
-    HOTKEYS = {"D": "toggle", "Z": "undo", "C": "clear", "Q": "quit"}
+    HOTKEYS = {system.PEN_KEY: "toggle", "Z": "undo", "C": "clear", "Q": "quit"}
 
     def __init__(self):
-        self.x0, self.y0, self.w, self.h = virtual_screen()
-        geo = f"{self.w}x{self.h}+{self.x0}+{self.y0}"
-
-        user32.GetForegroundWindow.restype = wintypes.HWND
-        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-        in_use = user32.GetForegroundWindow()
+        self.x0, self.y0, self.w, self.h = system.virtual_screen()
+        in_use = system.foreground()
 
         self.root = tk.Tk()
         self.root.withdraw()
+        system.prepare(self.root)
 
         # Layer 1: shows the ink. Transparent + click-through.
-        self.ink = tk.Toplevel(self.root)
-        self.ink.overrideredirect(True)
-        self.ink.geometry(geo)
-        self.ink.configure(bg=KEY)
-        self.ink.attributes("-topmost", True)
-        self.ink.attributes("-transparentcolor", KEY)
-        self.surface = tk.Canvas(self.ink, bg=KEY, highlightthickness=0,
-                                 width=self.w, height=self.h)
-        self.surface.pack(fill="both", expand=True)
-        add_exstyle(self.ink, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        self.ink, self.surface = system.make_ink(self.root, self.x0, self.y0, self.w, self.h)
+
+        self.glass = system.make_glass(self.on_down, self.on_move, self.on_up, lambda: self.set_mode(False))
 
         # Layer 2: almost invisible mouse catcher, only shown in drawing mode.
         self.catch = tk.Toplevel(self.root)
-        self.catch.overrideredirect(True)
-        self.catch.geometry(geo)
+        system.float_window(self.catch, focusable=True)
+        self.catch.geometry(f"{self.w}x{self.h}+{self.x0}+{self.y0}")
         self.catch.configure(bg="black", cursor="pencil")
         self.catch.attributes("-topmost", True)
-        self.catch.attributes("-alpha", 0.01)
-        add_exstyle(self.catch, WS_EX_TOOLWINDOW)
-        self.catch.withdraw()
+        if not self.glass:
+            self.catch.attributes("-alpha", system.CATCH_ALPHA)
         if in_use:  # creating the layers took the keyboard; give it back
-            user32.SetForegroundWindow(in_use)
+            system.focus(in_use)
 
         self.color_i = 0
         self.size = 5
@@ -155,36 +78,59 @@ class ScreenDraw:
         c.bind("<Escape>", lambda e: self.set_mode(False))
         c.bind("<Key>", self.on_key)
 
+        self.before_pen = None  # the window to give the keyboard back to
+
         self.q = queue.Queue()
-        self.stop = threading.Event()
-        self.hk = threading.Thread(target=hotkey_thread, args=(self.q, self.stop, self.HOTKEYS), daemon=True)
-        self.hk.start()
+        self.hotkeys = system.Hotkeys(self.q, self.HOTKEYS)
         self.root.after(30, self.poll)
 
-        self.flash("Screen Draw ready - Ctrl+Alt+D to draw, Ctrl+Alt+Q to quit", 3500)
+        self.flash(f"Screen Draw ready - {system.CHORD}+{system.PEN_KEY} to draw, {system.CHORD}+Q to quit", 3500)
 
     # -- mode / HUD --
     def set_mode(self, on):
-        self.drawing = on
+        was, self.drawing = self.drawing, on
         if on:
+            if not was:
+                self.before_pen = system.foreground()
+            if not system.SPANS_MONITORS:  # cover the monitor the mouse is on
+                x, y = system.cursor()
+                found = system.monitors()
+                _, left, top, w, h = next((m for m in found if m[1] <= x < m[1] + m[3]
+                                           and m[2] <= y < m[2] + m[4]), found[0])
+                self.catch.geometry(f"{w}x{h}+{left}+{top}")
+            if self.glass:  # it catches the mouse, so the Tk window is only there for the keyboard
+                self.catch.geometry(f"1x1+{self.x0}+{self.y0}")
+                self.glass.show(self.x0, self.y0, self.w, self.h)
+                self.watch_glass()
             self.catch.deiconify()
+            system.style_window(self.catch, focusable=True)
             self.catch.lift()
             self.catch.attributes("-topmost", True)
             self.catch.focus_force()
+            self.root.after(100, lambda: self.drawing and system.give_keyboard(self.catch))
             self.show_hud()
         else:
             self.catch.withdraw()
+            if self.glass:
+                self.glass.hide()
+            if was:
+                system.focus(self.before_pen)
             self.on_up(None)
             self.hide_hud()
+
+    def watch_glass(self):
+        if self.drawing:
+            self.glass.pump()
+            self.root.after(8, self.watch_glass)
 
     def show_hud(self):
         self.hide_hud()
         col = COLORS[self.color_i]
         cx = self.w // 2
-        self.surface.create_rectangle(cx - 190, 10, cx + 190, 44, fill="#222222",
+        self.surface.create_rectangle(cx - 215, 10, cx + 215, 44, fill="#222222",
                                       outline=col, width=2, tags="hud")
-        self.surface.create_oval(cx - 175, 19, cx - 159, 35, fill=col, outline=col, tags="hud")
-        self.surface.create_text(cx + 10, 27, fill="#eeeeee", font=("Segoe UI", 10),
+        self.surface.create_oval(cx - 202, 19, cx - 186, 35, fill=col, outline=col, tags="hud")
+        self.surface.create_text(cx + 10, 27, fill="#eeeeee", font=system.font(10),
                                  text=f"DRAWING  pen {self.size}px   1-7 colour  +/- size  Esc exit",
                                  tags="hud")
 
@@ -197,25 +143,29 @@ class ScreenDraw:
         self.surface.create_rectangle(cx - 260, self.h - 70, cx + 260, self.h - 36,
                                       fill="#222222", outline="#555555", tags="flash")
         self.surface.create_text(cx, self.h - 53, text=text, fill="#eeeeee",
-                                 font=("Segoe UI", 10), tags="flash")
+                                 font=system.font(10), tags="flash")
         self.root.after(ms, lambda: self.surface.delete("flash"))
 
     # -- drawing --
+    def at(self, e):
+        return e.x_root - self.x0, e.y_root - self.y0
+
     def on_down(self, e):
         self.stroke_n += 1
         self.cur = f"s{self.stroke_n}"
-        self.last = (e.x, e.y)
+        x, y = self.last = self.at(e)
         r = self.size / 2
-        self.surface.create_oval(e.x - r, e.y - r, e.x + r, e.y + r,
+        self.surface.create_oval(x - r, y - r, x + r, y + r,
                                  fill=COLORS[self.color_i], outline="", tags=self.cur)
 
     def on_move(self, e):
         if not self.cur:
             return
-        self.surface.create_line(*self.last, e.x, e.y, fill=COLORS[self.color_i],
+        x, y = self.at(e)
+        self.surface.create_line(*self.last, x, y, fill=COLORS[self.color_i],
                                  width=self.size, capstyle="round", joinstyle="round",
                                  smooth=True, tags=self.cur)
-        self.last = (e.x, e.y)
+        self.last = (x, y)
 
     def on_up(self, e):
         if self.cur:
@@ -273,8 +223,7 @@ class ScreenDraw:
         """Hook for subclasses (e.g. ghost.py) to handle extra commands."""
 
     def quit(self):
-        self.stop.set()
-        user32.PostThreadMessageW(self.hk.native_id, 0x0012, 0, 0)  # WM_QUIT
+        self.hotkeys.stop()
         self.root.destroy()
 
     def run(self):
