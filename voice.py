@@ -14,6 +14,8 @@ import sys
 import threading
 from collections import deque
 
+import speech
+
 MODEL = "Systran/faster-whisper-small"
 LANGUAGE = "en"
 RATE, BLOCK = 16000, 512  # 32 ms per block
@@ -21,18 +23,31 @@ RATE, BLOCK = 16000, 512  # 32 ms per block
 # Includes the ways Whisper tends to mishear it.
 WAKE = re.compile(r"\b(?:hey|hay|hi|hello|ok|okay)\b[\s,.!-]*\b(?:ghosts?|gost|goast)\b[\s,.!?:;-]*", re.I)
 STOP = re.compile(r"\b(?:stop|cancel|abort)\b", re.I)
+YES = re.compile(r"^\W*(?:yes|yeah|yep|yup|correct|perfect|that's it|that is it|looks (?:good|great|right)|export it)\b", re.I)
 NO = re.compile(r"^\W*(?:no|nope|don'?t|do not)\b", re.I)
 
 
 def interpret(text, state):
     """What an utterance means to Ghost: ("ask", request), ("wake", ""), ("stop", ""),
-    ("no", "") or None. `state` is idle, awake, busy or asking."""
+    ("no", "") or None. `state` is idle, awake, busy, asking (an approval), confirming (a design)
+    or speaking (the microphone may be hearing Ghost itself). Confirming a design also gives
+    ("yes", "") and ("change", what to change)."""
     text = text.strip()
     found = None
     for found in WAKE.finditer(text):
         pass  # the last one counts: "... hey Ghost, no wait, hey Ghost, open Word"
     said = text[found.end():].strip() if found else text
     short = len(re.findall(r"[\w']+", said)) <= 4
+    if state == "confirming":  # nothing can go wrong here, so a spoken yes is fine
+        if short and STOP.search(said):
+            return "stop", ""
+        if short and YES.match(said):
+            return "yes", ""
+        if short and NO.fullmatch(said.strip(" .,!?")):
+            return "no", ""
+        return ("change", said) if len(re.findall(r"[\w']+", said)) >= 2 else None
+    if state == "speaking":
+        return ("stop", "") if short and STOP.search(said) else None
     if state in ("busy", "asking"):
         # Stopping needs no wake phrase: stopping by mistake is harmless.
         if short and STOP.search(said):
@@ -111,10 +126,12 @@ class Transcriber:
 
 
 class Listener:
-    """Runs on its own thread. Calls on_text(text) for each utterance and
-    on_state(kind, message) with "on", "off" or "error"."""
+    """Runs on its own thread. Calls on_text(text, echo) for each utterance and
+    on_state(kind, message) with "on", "off" or "error". `speaking()` says whether Ghost is talking;
+    `echo` is then true, because the words may be its own."""
 
-    def __init__(self, on_text, on_state):
+    def __init__(self, on_text, on_state, speaking=lambda: False):
+        self.speaking = speaking
         self.on_text, self.on_state = on_text, on_state
         self.segmenter = Segmenter()
         self.working = False  # turning speech into text right now
@@ -172,19 +189,22 @@ class Listener:
 
     def listen(self, transcribe, stop):
         import sounddevice as sd
-        sd._terminate()  # notice microphones plugged in since last time
-        sd._initialize()
+        with speech.SOUND:
+            sd._terminate()  # notice microphones plugged in since last time
+            sd._initialize()
         self.segmenter = segmenter = Segmenter()
         sound = queue.Queue()
         with sd.InputStream(samplerate=RATE, blocksize=BLOCK, channels=1, dtype="float32",
                             callback=lambda data, *_: sound.put(data[:, 0].copy())):
             self.on_state("on", "")
+            echo = False
             while not stop.is_set():
                 try:
                     block = sound.get(timeout=3)
                 except queue.Empty:
                     raise OSError("no sound is arriving")
                 utterance = segmenter.feed(block)
+                echo = self.speaking() or echo and (segmenter.active or utterance is not None)
                 if utterance is None:
                     continue
                 self.working = True
@@ -193,7 +213,7 @@ class Listener:
                 finally:
                     self.working = False
                 if text and not stop.is_set():
-                    self.on_text(text)
+                    self.on_text(text, echo)
 
 
 if __name__ == "__main__":

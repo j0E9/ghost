@@ -272,7 +272,7 @@ class AgentTest(unittest.TestCase):
 
     def test_tools_are_well_formed(self):
         tools = [t for t in agent.TOOLS if "input_schema" in t]
-        self.assertLessEqual(sum(t["strict"] for t in tools), 20)  # the API's limit
+        self.assertLessEqual(sum(t.get("strict", False) for t in tools), 20)  # the API's limit
         for t in tools:
             self.assertEqual(set(t["input_schema"]["required"]), set(t["input_schema"]["properties"]))
             self.assertIn(t["name"], {**agent.STATUS, "open": 1})
