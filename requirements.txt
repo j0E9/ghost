@@ -1,5 +1,7 @@
 anthropic
 pillow
+psutil
+send2trash
 faster-whisper
 sounddevice
 winrt-runtime; sys_platform == "win32"

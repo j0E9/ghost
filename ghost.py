@@ -27,6 +27,8 @@ import sys
 import threading
 import time
 import tkinter as tk
+import tkinter.font
+import unicodedata
 
 import commands
 import control
@@ -58,6 +60,28 @@ def explain(error):
     return text[:300]
 
 
+def spell_out(text, width=76, most=14):
+    """Lines for the approval card that show every character of `text`, or ValueError if it is too long.
+
+    Invisible characters and ones that reorder text are written as codes, so nothing can hide."""
+    lines = []
+    for line in text.replace("\t", "    ").split("\n"):
+        row, used = "", 0
+        for c in line:
+            if unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp"):
+                c = f"<{ord(c):04X}>"
+            wide = sum(2 if unicodedata.east_asian_width(x) in "WF" else 1 for x in c)
+            if used + wide > width:
+                lines.append(row)
+                row, used = "", 0
+            row, used = row + c, used + wide
+        lines.append(row)
+    if len(lines) > most:
+        raise ValueError(f"That is too long to show the user in full ({len(lines)} lines, {most} fit). "
+                         "Do it in smaller steps")
+    return "\n".join(lines)
+
+
 class Task:
     """One request. Runs on its own thread; everything visible goes through app.q."""
 
@@ -66,6 +90,7 @@ class Task:
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
         self.window = app.user_window
+        self.earlier = app.earlier()
         self.thread = threading.Thread(target=self.work, daemon=True)
 
     def post(self, fn, *args):
@@ -97,7 +122,7 @@ class Task:
                     raise
                 except Exception as e:
                     return self.post(self.app.finish, str(e)[:300])
-            note = Agent(self.app.make_client(), self.desktop, self).run(self.request)
+            note = Agent(self.app.make_client(), self.desktop, self).run(self.request, self.earlier)
         except Stopped:
             return
         except Exception as e:
@@ -110,12 +135,13 @@ class Task:
     def status(self, text):
         self.post(self.app.show_status, text)
 
-    def approve(self, question):
-        if len(question) > 300:  # it must fit on the card in full
-            raise ValueError("Ask in one short sentence (under 300 characters)")
+    def approve(self, question, detail=""):
+        if len(question) > (200 if detail else 300):  # it must fit on the card in full
+            raise ValueError("Ask in one short sentence")
+        question, detail = " ".join(question.split()), spell_out(detail)
         window, (x, y) = system.foreground(), system.cursor()
         answered, answer = threading.Event(), []
-        self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()))
+        self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()), detail)
         self.wait_until(answered)
         # Put focus and mouse back where they were before the user clicked.
         system.set_cursor(x, y)
@@ -151,6 +177,7 @@ class Ghost(ScreenDraw):
         self.monitor = control.active_monitor()
         self.user_window = None
         self.awake_until = 0
+        self.past = []  # (when, request, closing note), so that "now do it again" makes sense
         self.refuse = None  # answers "no" to the open question
         super().__init__()
         self.dock = Dock(self.root, self.open_prompt, self.monitor)
@@ -259,7 +286,15 @@ class Ghost(ScreenDraw):
         self.jobs.clear()
         self.flash("Stopped", 2000)
 
+    def earlier(self, minutes=15, most=5):
+        """What was asked just before, for follow-up requests. Kept in memory only."""
+        now = time.monotonic()
+        self.past = [p for p in self.past if now - p[0] < minutes * 60][-most:]
+        return [p[1:] for p in self.past]
+
     def finish(self, note, least=5000):
+        if self.task:
+            self.past.append((time.monotonic(), self.task.request[:500], note[:500]))
         self.task = None
         self.flash(note, max(least, len(note) * 70))
 
@@ -294,7 +329,7 @@ class Ghost(ScreenDraw):
             self.status_text.pack(side="left", fill="x", expand=True)
         self.dock.show("status", build)
 
-    def open_question(self, question, answer):
+    def open_question(self, question, answer, detail=""):
         shown = time.monotonic()
 
         def choose(yes):
@@ -308,6 +343,10 @@ class Ghost(ScreenDraw):
         def build(f):
             self.label(f, "Is this okay?", 9, "#ffc861", bold=True).pack(anchor="w")
             self.label(f, question, 12).pack(anchor="w", pady=(2, 12))
+            if detail:  # exactly what will happen, letter for letter
+                family = tkinter.font.nametofont("TkFixedFont").actual("family")
+                tk.Label(f, text=detail, bg="#20222d", fg=TEXT, font=(family, system.font(9)[1]), justify="left",
+                         anchor="w", padx=self.dock.px(10), pady=self.dock.px(6)).pack(fill="x", pady=(0, 12))
             row = tk.Frame(f, bg=BODY)
             row.pack(anchor="e")
             px = self.dock.s

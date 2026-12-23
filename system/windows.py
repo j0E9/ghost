@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 import tkinter as tk
+import winreg
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -32,6 +33,8 @@ APPS = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "files"
 SHORTCUTS = {}  # the built-in commands are written with Windows shortcuts
 SWITCH = "alt+tab"
 PEN_KEY = "D"
+SHELL = "PowerShell"
+QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW}  # for commands run in the background
 CATCH_ALPHA = 0.01
 SPANS_MONITORS = True  # one window can cover several monitors
 
@@ -85,6 +88,7 @@ class BLENDFUNCTION(ctypes.Structure):
 
 
 HWND, P = wintypes.HWND, ctypes.POINTER
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 MONITORENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
                                      P(wintypes.RECT), wintypes.LPARAM)
 for _dll, _name, _args, _result in [
@@ -106,6 +110,10 @@ for _dll, _name, _args, _result in [
     (user32, "PostMessageW", [HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM], wintypes.BOOL),
     (user32, "GetWindowRect", [HWND, P(wintypes.RECT)], wintypes.BOOL),
     (user32, "IsZoomed", [HWND], wintypes.BOOL),
+    (user32, "IsIconic", [HWND], wintypes.BOOL),
+    (user32, "IsWindowVisible", [HWND], wintypes.BOOL),
+    (user32, "EnumWindows", [WNDENUMPROC, wintypes.LPARAM], wintypes.BOOL),
+    (user32, "GetWindowTextW", [HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int),
     (user32, "GetWindowLongW", [HWND, ctypes.c_int], ctypes.c_long),
     (user32, "SetWindowLongW", [HWND, ctypes.c_int, ctypes.c_long], ctypes.c_long),
     (user32, "SetWindowDisplayAffinity", [HWND, wintypes.DWORD], wintypes.BOOL),
@@ -266,6 +274,32 @@ def window_action(window, action):
         user32.ShowWindow(window, {"minimise": 6, "maximise": 3, "restore": 9}[action])
 
 
+def windows():
+    """[(window, title)] of the app windows, front to back, minimised ones too."""
+    found = []
+
+    def look(window, _):
+        title, cloaked = ctypes.create_unicode_buffer(300), wintypes.DWORD()
+        user32.GetWindowTextW(window, title, 300)
+        # Closed Store apps and windows on other virtual desktops stay "visible" but cloaked.
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(window), 14, ctypes.byref(cloaked), 4)
+        tool = user32.GetWindowLongW(window, -20) & 0x80  # WS_EX_TOOLWINDOW
+        if (user32.IsWindowVisible(window) and title.value and not cloaked.value and not tool
+                and not is_desktop(window) and window_pid(window) != os.getpid()):
+            found.append((window, title.value))
+        return True
+    user32.EnumWindows(WNDENUMPROC(look), 0)
+    return found
+
+
+def raise_window(window):
+    """Bring any window to the front, also when another app is in front now."""
+    if user32.IsIconic(window):
+        user32.ShowWindow(window, 9)
+    _mouse(0)  # Windows only lets the program with the latest input change the front window
+    user32.SetForegroundWindow(window)
+
+
 def show_desktop():
     for name, down in (("super", True), ("d", True), ("d", False), ("super", False)):
         key(name, down)
@@ -377,6 +411,30 @@ def installed_apps():
 
 def launch(app):
     subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app])
+
+
+def open_path(path):
+    os.startfile(path)
+
+
+def shell_command(command):
+    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ProgressPreference='SilentlyContinue';\n" + command]
+
+
+def user_folders():
+    """{name: path}; these can live elsewhere, such as in OneDrive."""
+    names = {"Desktop": "Desktop", "Documents": "Personal", "Pictures": "My Pictures", "Music": "My Music",
+             "Videos": "My Video", "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}"}
+    found = {}
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                        r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+        for name, value in names.items():
+            try:
+                found[name] = os.path.expandvars(winreg.QueryValueEx(key, value)[0])
+            except OSError:
+                found[name] = os.path.join(os.path.expanduser("~"), name)
+    return found
 
 
 def pictures_folder():

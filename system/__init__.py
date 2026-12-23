@@ -5,13 +5,13 @@ The rest of Ghost calls `system.something()` and never asks which computer it is
 windows.py, mac.py and linux.py each provide the same names:
 
   Facts       OS, CHORD, DICTATION, LAUNCHER, APP_EXAMPLE, ADMIN_NOTE, APPS, SENSITIVE,
-              SHORTCUTS, SWITCH, PEN_KEY, CATCH_ALPHA, SPANS_MONITORS, font(), scale(), cannot_control()
+              SHORTCUTS, SWITCH, PEN_KEY, SHELL, QUIET, CATCH_ALPHA, SPANS_MONITORS, font(), scale(), cannot_control()
   Screens     virtual_screen(), monitors(), work_bottom(), grab(), read_text()
   Windows     foreground(), focus(), window_at(), window_pid(), window_exe(), window_rect(),
-              is_desktop(), fills(), window_action(), show_desktop()
+              is_desktop(), fills(), window_action(), show_desktop(), windows(), raise_window()
   Input       cursor(), set_cursor(), pin(), unpin(), button(), wheel(), key(), char(),
               needs_shift(), risky_shortcut(), media()
-  Apps        installed_apps(), launch(), pictures_folder()
+  Apps        installed_apps(), launch(), pictures_folder(), user_folders(), open_path(), shell_command()
   Overlay     prepare(), Hotkeys, make_ink(), float_window(), fade_window(), style_window(), give_keyboard(), make_glass(), tend(), Surface
 
 Positions are in the units the mouse uses: pixels, or points on a Mac.

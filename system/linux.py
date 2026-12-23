@@ -33,6 +33,8 @@ APPS = {"vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "my fil
 SHORTCUTS = {"ctrl+y": "ctrl+shift+z"}
 SWITCH = "alt+tab"
 PEN_KEY = "P"  # Ctrl+Alt+D is "show desktop" in GNOME and Xfce
+SHELL = "bash"
+QUIET = {"start_new_session": True}  # for commands run in the background
 CATCH_ALPHA = 0.01
 SPANS_MONITORS = True
 
@@ -333,6 +335,22 @@ def window_action(window, action):
 
 
 @_locked
+def windows():
+    """[(window, title)] of the app windows, front to back, minimised ones too."""
+    found = []
+    for wid in reversed(_clients()):
+        title = _property(_window(wid), "_NET_WM_NAME") or _property(_window(wid), "WM_NAME")
+        if title and not is_desktop(wid) and window_pid(wid) != os.getpid():
+            found.append((wid, bytes(title).decode("utf-8", "replace")))
+    return found
+
+
+@_locked
+def raise_window(window):
+    _message(_window(window), "_NET_ACTIVE_WINDOW", 2, X.CurrentTime)
+
+
+@_locked
 def show_desktop():
     _message(_root(), "_NET_SHOWING_DESKTOP", 1)
 
@@ -552,6 +570,31 @@ def launch(app):
             command = ["x-terminal-emulator", "-e", *command]
     subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def open_path(path):
+    subprocess.Popen(["xdg-open", path], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def shell_command(command):
+    return ["bash", "-c", command]
+
+
+def user_folders():
+    home, found = os.path.expanduser("~"), {}
+    names = {"Desktop": "DESKTOP", "Documents": "DOCUMENTS", "Pictures": "PICTURES", "Music": "MUSIC",
+             "Videos": "VIDEOS", "Downloads": "DOWNLOAD"}
+    try:
+        with open(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"),
+                               "user-dirs.dirs"), encoding="utf-8") as f:
+            told = dict(re.findall(r'^XDG_(\w+)_DIR="(.+)"', f.read(), re.M))
+    except OSError:
+        told = {}
+    for name, key in names.items():
+        folder = told.get(key, "").replace("$HOME", home).rstrip("/")
+        found[name] = folder if folder and folder != home else os.path.join(home, name)
+    return found
 
 
 def pictures_folder():
