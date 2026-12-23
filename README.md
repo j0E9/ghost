@@ -42,6 +42,7 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Take a screenshot" | Saves this monitor to Screenshots in your Pictures folder |
 | "Read my screen", "copy this window" | Shows or copies the exact words (OCR), without explaining them |
 | "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
+| "Calculate 15 plus 8", "what's 12 divided by 5", "convert 2 miles to km", "100 f in c" | Does simple sums (one operator) and converts length, weight and temperature |
 | "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |
 
 The whole request has to fit one of these. Anything else, such as "open Notepad and write a

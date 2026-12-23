@@ -259,6 +259,9 @@ class ParseTest(unittest.TestCase):
             ("take a screenshot", "screenshot", None),
             ("what time is it?", "time", None),
             ("what can you do?", "help", None),
+            ("Calculate 15 plus 8.", "math", "23"),
+            ("What's 7 times 6?", "math", "42"),
+            ("Convert 2 miles to km, please", "math", "3.218688 km"),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(commands.parse(text)[:2], (name, arg))
@@ -269,9 +272,16 @@ class ParseTest(unittest.TestCase):
                      "press the save button", "press control alt X", "scroll down and tell me what this says",
                      "copy the phone number on this page", "close all my windows and shut down",
                      "open the file I saved yesterday in Word", "close the door", "play some jazz",
-                     "what time is it in Tokyo?", "don't open Notepad", "", "type"]:
+                     "what time is it in Tokyo?", "don't open Notepad", "", "type",
+                     "calculate 2 plus 3 times 4", "convert 1 usd to eur", "what is 2 miles in kg"]:
             with self.subTest(text=text):
                 self.assertIsNone(commands.parse(text))
+
+    def test_math_is_quick_and_harmless(self):
+        command = commands.parse("calculate 15 plus 8")
+        self.assertTrue(command.quick)
+        self.assertIn(command.name, commands.HARMLESS)
+        self.assertEqual(commands.run(command, mock.Mock(), mock.Mock()), "23")
 
     def test_spoken_full_stop_is_not_typed(self):
         self.assertEqual(commands.parse("Type hello there.", spoken=True).arg, "hello there")

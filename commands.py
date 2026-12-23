@@ -13,17 +13,18 @@ from typing import NamedTuple
 from urllib.parse import quote_plus
 
 import control
+import quick_math
 import reader
 import system
 
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'and tell the time. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, and tell the time. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
-HARMLESS = {"help", "time", "date", "clear", "open", "visit", "media"}
+HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media"}
 
 
 class NotMine(Exception):
@@ -137,6 +138,8 @@ def parse(text, spoken=False):
         return Command("time", quick=True)
     if fits(r"what(?:'s| is) (?:the date|today'?s date|the date today)|what day is it(?: today)?"):
         return Command("date", quick=True)
+    if (result := quick_math.answer(low)) is not None:
+        return Command("math", result, quick=True)
     if fits(r"(?:clear|erase|remove) (?:the |my |all |all the )?(?:screen|drawings?|ink)"):
         return Command("clear", quick=True)
     if fits(r"(?:take |make )?(?:a )?screenshot"):
@@ -231,6 +234,8 @@ def run(command, desktop, ui):
         return "It's " + time.strftime("%I:%M %p").lstrip("0")
     if name == "date":
         return "It's " + time.strftime("%A, %d %B %Y").replace(" 0", " ")
+    if name == "math":
+        return arg
     if name == "clear":
         ui.clear()
         return "Cleared"
