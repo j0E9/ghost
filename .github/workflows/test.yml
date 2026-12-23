@@ -41,11 +41,13 @@ jobs:
         shell: bash
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m unittest -v test_ghost test_abilities test_jarvis
       - name: Whole app on a real desktop
+        timeout-minutes: 6
         if: runner.os != 'Linux'
         env: {GHOST_DESKTOP: "1"}
         shell: bash
         run: mkdir -p pictures && python -m unittest -v test_desktop
       - name: Whole app on a virtual desktop
+        timeout-minutes: 6
         if: runner.os == 'Linux'
         env: {GHOST_DESKTOP: "1"}
         run: |

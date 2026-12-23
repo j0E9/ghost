@@ -67,8 +67,13 @@ class DesktopTest(unittest.TestCase):
         _, left, top, w, h = system.monitors()[0]
         cls.target = subprocess.Popen([sys.executable, script, cls.state_file, str(left + 120), str(top + 90)])
         cls.wait(3)
-        if system.OS == "macOS":  # it does not always let a program that was just started come to the front
-            system.focus((cls.target.pid, 0))
+        for _ in range(8):  # a new window does not always come to the front by itself
+            if system.OS == "Windows" or system.window_pid(system.foreground()) == cls.target.pid:
+                break
+            window = next((w for w, _ in system.windows() if system.window_pid(w) == cls.target.pid),
+                          (cls.target.pid, 0) if system.OS == "macOS" else None)
+            if window:
+                system.focus(window)
             cls.wait(1)
 
     @classmethod
@@ -335,7 +340,7 @@ class DesktopTest(unittest.TestCase):
         answers = []
         self.app.get_ready()
         task = self.app.task = ghost.Task(self.app, "", self.app.monitor)
-        asking = threading.Thread(target=lambda: answers.append(task.approve("Send the test message?")))
+        asking = threading.Thread(target=lambda: answers.append(task.approve("Send the test message?")), daemon=True)
         asking.start()
         self.wait(1.6)
         self.picture("question")
@@ -364,7 +369,7 @@ class DesktopTest(unittest.TestCase):
         task = self.app.task = ghost.Task(self.app, "", self.app.monitor)
         detail = "\n".join(f"{i:02} " + "W" * 73 for i in range(14))
         answers = []
-        asking = threading.Thread(target=lambda: answers.append(task.approve("Run this command? " + "word " * 36, detail)))
+        asking = threading.Thread(target=lambda: answers.append(task.approve("Run this command? " + "word " * 36, detail)), daemon=True)
         asking.start()
         self.wait(1.8)
         self.picture("long-question")
