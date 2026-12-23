@@ -31,7 +31,7 @@ DOCUMENTS = {".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml", ".
 VIEWABLE = DOCUMENTS - {".ics"} | {
     ".pdf", ".rtf", ".doc", ".docx", ".odt", ".xls", ".xlsx", ".ods", ".ppt", ".pptx", ".odp", ".epub",
     ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".heic", ".tif", ".tiff",
-    ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".mp4", ".mkv", ".mov", ".avi", ".webm"}
+    ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".mp4", ".mkv", ".mov", ".avi", ".webm", ".glb"}
 SECRET = re.compile(r"passw|secret|credential|token|private.?key|wallet|recovery.?(code|key|phrase)|seed.?phrase"
                     r"|^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|pfx|p12|kdbx?|ppk|keychain(-db)?|env|ovpn|rdp)$", re.I)
 SKIP = {"node_modules", "__pycache__", "site-packages", "venv", "appdata", "library", "$recycle.bin",

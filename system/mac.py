@@ -8,6 +8,7 @@ import io
 import os
 import platform
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -334,6 +335,15 @@ def window_action(window, action):
             AX.AXUIElementSetAttributeValue(element, name, AX.AXValueCreate(kind, value))
 
 
+def place_window(window, x, y, w, h):
+    element = _element(window)
+    if element is None:
+        raise OSError("That window can't be moved")
+    for name, kind, value in (("AXPosition", AX.kAXValueCGPointType, Quartz.CGPointMake(x, y)),
+                              ("AXSize", AX.kAXValueCGSizeType, Quartz.CGSizeMake(w, h))):
+        AX.AXUIElementSetAttributeValue(element, name, AX.AXValueCreate(kind, value))
+
+
 def show_desktop():
     subprocess.Popen(["open", "-a", "Mission Control", "--args", "1"])
 
@@ -452,6 +462,50 @@ def media(action):
     for state in (0xA, 0xB):  # down, up
         event = make(14, (0, 0), state << 8, 0, 0, None, 8, (code << 16) | (state << 8), -1)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event.CGEvent())
+
+
+def button_down():
+    return bool(Quartz.CGEventSourceButtonState(Quartz.kCGEventSourceStateCombinedSessionState, Quartz.kCGMouseButtonLeft))
+
+
+# ---- Voice and connected devices ------------------------------------------
+def synthesize(text):
+    """The spoken text as the bytes of a .wav file."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "say.wav")
+        subprocess.run(["say", "-o", path, "--file-format=WAVE", "--data-format=LEI16@22050", "-f", "-"],
+                       input=text.encode(), check=True, capture_output=True, timeout=60)
+        with open(path, "rb") as f:
+            return f.read()
+
+
+def printers():
+    """[(name, is it the usual one)]"""
+    if not shutil.which("lpstat"):
+        return []
+    say = lambda *a: subprocess.run(["lpstat", *a], capture_output=True, text=True, timeout=15).stdout
+    usual = say("-d").rpartition(":")[2].strip()
+    return [(name, name == usual) for name in say("-e").split()]
+
+
+def print_file(path, printer, copies):
+    done = subprocess.run(["lp", "-d", printer, "-n", str(copies), "--", path], capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise OSError(done.stderr.strip()[:300])
+
+
+def devices():
+    out = subprocess.run(["system_profiler", "-detailLevel", "mini", "SPDisplaysDataType", "SPCameraDataType", "SPAudioDataType",
+                          "SPUSBDataType", "SPBluetoothDataType"], capture_output=True, text=True, timeout=40).stdout
+    return "\n".join(line.rstrip() for line in out.splitlines() if line.strip())[:6000]
+
+
+def blender():
+    """Where Blender is, or None. Set GHOST_BLENDER if it is somewhere unusual."""
+    places = [os.environ.get("GHOST_BLENDER", ""), shutil.which("blender") or "",
+              "/Applications/Blender.app/Contents/MacOS/Blender",
+              os.path.expanduser("~/Applications/Blender.app/Contents/MacOS/Blender")]
+    return next((p for p in places if p and os.path.isfile(p)), None)
 
 
 # ---- Apps ----------------------------------------------------------------

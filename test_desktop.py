@@ -412,6 +412,29 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(self.app.earlier()[-1], ("tidy up my notes for me please", "All done"))
         self.dock.rest()
 
+    def test_10c_pointing_waits_for_the_click(self):
+        s, answers = self.state(), []
+        x, y = s["x"] + s["w"] // 2, s["y"] + s["h"] // 2
+        system.set_cursor(x + 250, y + 200)
+        self.app.start_pointing(x, y, "Click here", 20, answers.append)
+        self.wait(0.6)
+        self.picture("pointing")
+        self.assertEqual(answers, [])
+        before = self.state()["clicks"]
+        system.set_cursor(x, y)
+        self.wait(0.2)
+        system.button("left", True)
+        self.wait(0.15)
+        system.button("left", False)
+        self.until(lambda: answers == [True], "the click was not noticed")
+        self.until(lambda: self.state()["clicks"] != before, "the pointer swallowed the click")
+
+    def test_10d_move_a_window(self):
+        window = next(w for w, _ in system.windows() if system.window_pid(w) == self.state()["pid"])
+        x0, y0, x1, y1 = system.window_rect(window)
+        system.place_window(window, x0 + 60, y0 + 40, x1 - x0, y1 - y0)
+        self.until(lambda: abs(system.window_rect(window)[0] - x0 - 60) < 12, "the window did not move")
+
     def test_11_windows(self):
         width = self.state()["width"]
         self.ask("maximise this window")

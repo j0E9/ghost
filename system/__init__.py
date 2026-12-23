@@ -8,9 +8,10 @@ windows.py, mac.py and linux.py each provide the same names:
               SHORTCUTS, SWITCH, PEN_KEY, SHELL, QUIET, CATCH_ALPHA, SPANS_MONITORS, font(), scale(), cannot_control()
   Screens     virtual_screen(), monitors(), work_bottom(), grab(), read_text()
   Windows     foreground(), focus(), window_at(), window_pid(), window_exe(), window_rect(),
-              is_desktop(), fills(), window_action(), show_desktop(), windows(), raise_window()
+              is_desktop(), fills(), window_action(), show_desktop(), windows(), raise_window(), place_window()
   Input       cursor(), set_cursor(), pin(), unpin(), button(), wheel(), key(), char(),
-              needs_shift(), risky_shortcut(), media()
+              needs_shift(), risky_shortcut(), media(), button_down()
+  Devices     synthesize(), printers(), print_file(), devices(), blender()
   Apps        installed_apps(), launch(), pictures_folder(), user_folders(), open_path(), shell_command()
   Overlay     prepare(), Hotkeys, make_ink(), float_window(), fade_window(), style_window(), give_keyboard(), make_glass(), tend(), Surface
 

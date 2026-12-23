@@ -32,13 +32,18 @@ def _end(process):
 
 
 def run(command, seconds, check):
-    """Run it without a window or a keyboard. Returns what it printed; `check` raises to stop it."""
+    """Run a command line. Returns what it printed; `check` raises to stop it."""
+    return program(system.shell_command(command), seconds, check)
+
+
+def program(arguments, seconds, check):
+    """Run a program without a window or a keyboard, and end it together with everything it started."""
     seconds = max(1, min(int(seconds), 600))
     # Ghost's own sign-in is none of the command's business.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("ANTHROPIC_")}
     # A file rather than a pipe: an app started by the command would keep a pipe open.
     with tempfile.TemporaryFile() as output:
-        process = subprocess.Popen(system.shell_command(command), stdin=subprocess.DEVNULL, stdout=output,
+        process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=output,
                                    stderr=subprocess.STDOUT, cwd=os.path.expanduser("~"), env=env,
                                    **system.QUIET)
         note, end = "", time.monotonic() + seconds

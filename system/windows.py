@@ -3,8 +3,10 @@
 import ctypes
 import json
 import os
+import shutil
 import subprocess
 import threading
+import glob
 import time
 import tkinter as tk
 import winreg
@@ -111,6 +113,8 @@ for _dll, _name, _args, _result in [
     (user32, "GetWindowRect", [HWND, P(wintypes.RECT)], wintypes.BOOL),
     (user32, "IsZoomed", [HWND], wintypes.BOOL),
     (user32, "IsIconic", [HWND], wintypes.BOOL),
+    (user32, "GetAsyncKeyState", [ctypes.c_int], ctypes.c_short),
+    (user32, "SetWindowPos", [HWND, HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT], wintypes.BOOL),
     (user32, "IsWindowVisible", [HWND], wintypes.BOOL),
     (user32, "EnumWindows", [WNDENUMPROC, wintypes.LPARAM], wintypes.BOOL),
     (user32, "GetWindowTextW", [HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int),
@@ -300,6 +304,16 @@ def raise_window(window):
     user32.SetForegroundWindow(window)
 
 
+def place_window(window, x, y, w, h):
+    big = user32.IsZoomed(window)
+    if big or user32.IsIconic(window):
+        user32.ShowWindow(window, 9)
+    if not user32.SetWindowPos(window, None, x, y, w, h, 0x0014):  # keep the order and the focus
+        raise OSError("That window can't be moved")
+    if big:
+        user32.ShowWindow(window, 3)
+
+
 def show_desktop():
     for name, down in (("super", True), ("d", True), ("d", False), ("super", False)):
         key(name, down)
@@ -395,6 +409,69 @@ def media(action):
         time.sleep(0.02)
         _send(_vk(vk, False))
         time.sleep(0.03)
+
+
+def button_down():
+    """Is the left mouse button down, or was it pressed since the last call?"""
+    return bool(user32.GetAsyncKeyState(0x02 if user32.GetSystemMetrics(23) else 0x01) & 0x8001)
+
+
+# ---- Voice and connected devices ------------------------------------------
+def synthesize(text):
+    """The spoken text as the bytes of a .wav file."""
+    from winrt.windows.media.speechsynthesis import SpeechSynthesizer
+    from winrt.windows.storage.streams import DataReader
+    voice = SpeechSynthesizer()
+    english = [v for v in SpeechSynthesizer.all_voices if v.language.startswith("en")]
+    if english and not voice.voice.language.startswith("en"):
+        voice.voice = english[0]
+    stream = voice.synthesize_text_to_stream_async(text).get()
+    reader = DataReader(stream.get_input_stream_at(0))
+    reader.load_async(stream.size).get()
+    sound = bytearray(stream.size)
+    reader.read_bytes(sound)
+    return bytes(sound)
+
+
+def _ask_powershell(script):
+    out = subprocess.run(shell_command(script), capture_output=True, timeout=30, stdin=subprocess.DEVNULL, **QUIET)
+    return out.stdout.decode("utf-8", "replace").strip()
+
+
+def printers():
+    """[(name, is it the usual one)]"""
+    rows = _ask_powershell("Get-CimInstance Win32_Printer | % { \"$($_.Default)|$($_.Name)\" }").splitlines()
+    return [(row.split("|", 1)[1], row.startswith("True")) for row in rows if "|" in row]
+
+
+def print_file(path, printer, copies):
+    for _ in range(copies):
+        try:
+            os.startfile(path, "printto", f'"{printer}"')
+        except OSError:
+            raise OSError("The app for this kind of file cannot print by itself. Open the file and print from there") from None
+
+
+def devices():
+    return _ask_powershell("""
+$kinds = [ordered]@{Camera='Cameras'; Image='Cameras and scanners'; AudioEndpoint='Sound'; Bluetooth='Bluetooth (paired or built in)';
+  WPD='Phones and portable devices'; Keyboard='Keyboards'; Mouse='Mice'; Net='Network adapters'; Ports='Serial ports'}
+$all = Get-PnpDevice -PresentOnly -Status OK -ErrorAction SilentlyContinue
+foreach ($k in $kinds.Keys) {
+  $names = $all | ? { $_.Class -eq $k -and $_.FriendlyName -notmatch 'Enumerator|Protocol|Miniport|Transport|Service|Virtual|Gateway|Profile|Avrcp|Generic A' } |
+    Select-Object -Expand FriendlyName -Unique | Select-Object -First 15
+  if ($names) { "$($kinds[$k]): $($names -join '; ')" } }
+$usb = Get-CimInstance Win32_DiskDrive | ? InterfaceType -eq 'USB' | Select-Object -Expand Model
+if ($usb) { "USB drives: $($usb -join '; ')" }""")
+
+
+def blender():
+    """Where Blender is, or None. Set GHOST_BLENDER if it is somewhere unusual."""
+    places = [os.environ.get("GHOST_BLENDER", ""), shutil.which("blender") or ""]
+    for root in (os.environ.get("ProgramFiles", "C:\\Program Files"), *(f"{d}:\\" for d in "CDEFGH")):
+        places += sorted(glob.glob(os.path.join(root, "Blender Foundation", "Blender*", "blender.exe")), reverse=True)
+        places += sorted(glob.glob(os.path.join(root, "blender*", "blender.exe")), reverse=True)
+    return next((p for p in places if p and os.path.isfile(p)), None)
 
 
 # ---- Apps ----------------------------------------------------------------

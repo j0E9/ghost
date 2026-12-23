@@ -30,6 +30,8 @@ import tkinter as tk
 import tkinter.font
 import unicodedata
 
+from PIL import ImageTk
+
 import commands
 import control
 import system
@@ -37,6 +39,7 @@ from agent import Agent
 from control import Desktop, Stopped
 from dock import ASKING, BODY, DIM, TEXT, Dock, button
 from screen_draw import ScreenDraw
+from speech import Speaker
 from voice import Listener, interpret
 
 
@@ -85,8 +88,8 @@ def spell_out(text, width=76, most=14):
 class Task:
     """One request. Runs on its own thread; everything visible goes through app.q."""
 
-    def __init__(self, app, request, monitor, command=None):
-        self.app, self.request, self.command = app, request, command
+    def __init__(self, app, request, monitor, command=None, spoken=False):
+        self.app, self.request, self.command, self.spoken = app, request, command, spoken
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
         self.window = app.user_window
@@ -122,7 +125,12 @@ class Task:
                     raise
                 except Exception as e:
                     return self.post(self.app.finish, str(e)[:300])
-            note = Agent(self.app.make_client(), self.desktop, self).run(self.request, self.earlier)
+            agent = Agent(self.app.make_client(), self.desktop, self)
+            agent.design = self.app.design if self.earlier else None  # so that "make it taller" works
+            try:
+                note = agent.run(self.request, self.earlier)
+            finally:
+                self.app.design = agent.design
         except Stopped:
             return
         except Exception as e:
@@ -139,9 +147,33 @@ class Task:
         if len(question) > (200 if detail else 300):  # it must fit on the card in full
             raise ValueError("Ask in one short sentence")
         question, detail = " ".join(question.split()), spell_out(detail)
+        return self._ask(question, detail)
+
+    def confirm(self, question, frames):
+        """Show pictures of a design. Returns True, False, or what the user said to change."""
+        return self._ask(question, frames=frames)
+
+    def picture_size(self):
+        return self.app.dock.px(440), self.app.dock.px(215)
+
+    def talk(self, on):
+        self.app.talk = on
+
+    def point(self, x, y, label, wait, seconds=8):
+        """Point at a place on the screen. With `wait`, until the user clicks there; returns whether they did."""
+        done, clicked = threading.Event(), []
+        self.post(self.app.start_pointing, x, y, label, 90 if wait else seconds,
+                  (lambda yes: (clicked.append(yes), done.set())) if wait else None)
+        if wait:
+            self.post(self.app.say, self, label)
+            self.wait_until(done)
+        return bool(clicked and clicked[0])
+
+    def _ask(self, question, detail="", frames=None):
         window, (x, y) = system.foreground(), system.cursor()
         answered, answer = threading.Event(), []
-        self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()), detail)
+        self.post(self.app.open_question, question, lambda yes: (answer.append(yes), answered.set()), detail, frames)
+        self.post(self.app.say, self, question)
         self.wait_until(answered)
         # Put focus and mouse back where they were before the user clicked.
         system.set_cursor(x, y)
@@ -177,6 +209,12 @@ class Ghost(ScreenDraw):
         self.monitor = control.active_monitor()
         self.user_window = None
         self.awake_until = 0
+        self.speaker = Speaker()
+        self.talk = None  # out loud: True always, False never, None when asked out loud
+        self.turns = 0  # requests in a row without the wake phrase
+        self.design = None  # the latest 3D design
+        self.pointing = None
+        self.confirming = False
         self.past = []  # (when, request, closing note), so that "now do it again" makes sense
         self.refuse = None  # answers "no" to the open question
         super().__init__()
@@ -184,7 +222,8 @@ class Ghost(ScreenDraw):
         self.flash("Waking up...", 4000)
         self.stay_on_top()
         self.ears = self.dock.mic = Listener(
-            lambda text: self.q.put(("heard", text)), lambda *state: self.q.put(("ears", state)))
+            lambda text, echo: self.q.put(("heard", (text, echo))), lambda *state: self.q.put(("ears", state)),
+            lambda: self.speaker.speaking)
         self.ears.start()
 
     def stay_on_top(self):
@@ -204,7 +243,7 @@ class Ghost(ScreenDraw):
         elif cmd == "stop":
             self.stop_task()
         elif cmd == "heard":
-            self.on_heard(arg)
+            self.on_heard(*arg)
         elif cmd == "ears":
             self.on_ears(*arg)
         elif cmd == "mic":
@@ -242,10 +281,11 @@ class Ghost(ScreenDraw):
         else:
             self.ears.start()
 
-    def on_heard(self, text):
+    def on_heard(self, text, echo=False):
         if not self.ears.running:
             return
-        state = ("asking" if self.dock.kind == "question" else "busy" if self.task
+        state = ("speaking" if echo else "confirming" if self.dock.kind == "question" and self.confirming
+                 else "asking" if self.dock.kind == "question" else "busy" if self.task
                  else "awake" if self.dock.kind == "listening" else "idle")
         kind, request = interpret(text, state) or (None, "")
         if kind == "stop":
@@ -254,18 +294,36 @@ class Ghost(ScreenDraw):
                 self.dock.rest()
         elif kind == "no":
             self.refuse()
+        elif kind in ("yes", "change") and self.confirming:
+            self.answer_design(True if kind == "yes" else request)
         elif kind == "wake":
             self.listen_now()
         elif kind == "ask" and self.get_ready():
+            self.turns = self.turns + 1 if state == "awake" else 0
             self.submit(request, spoken=True)
 
-    def listen_now(self):
+    def say(self, task, text, then=None):
+        """Say it out loud if the user talks to Ghost, or always wants to hear it."""
+        if self.talk or (self.talk is None and task.spoken):
+            self.speaker.say(text, then)
+            return True
+        return False
+
+    def go_on(self, finished):
+        """After a spoken answer the user can just go on talking, a few times in a row.
+
+        Not for ever: otherwise a television could keep the conversation going."""
+        if (finished and self.ears.running and not self.task and self.turns < 5
+                and self.dock.kind in ("note", "rest")):
+            self.listen_now("Anything else?", 7)
+
+    def listen_now(self, text="I'm listening...", seconds=8):
         """Heard just "Hey Ghost": whatever is said next is the request."""
         if not self.get_ready():
             return
-        self.dock.show("listening", lambda f: self.label(f, "I'm listening...", 12).pack(
+        self.dock.show("listening", lambda f: self.label(f, text, 12).pack(
             padx=(0, self.dock.px(120))))
-        self.awake_until = time.monotonic() + 8
+        self.awake_until = time.monotonic() + seconds
         self.fall_asleep()
 
     def fall_asleep(self):
@@ -277,6 +335,8 @@ class Ghost(ScreenDraw):
             self.root.after(200, self.fall_asleep)
 
     def stop_task(self):
+        self.speaker.quiet()
+        self.stop_pointing(False)
         if not self.task:
             if self.dock.kind == "note":  # done reading a long answer
                 self.dock.rest()
@@ -295,10 +355,69 @@ class Ghost(ScreenDraw):
     def finish(self, note, least=5000):
         if self.task:
             self.past.append((time.monotonic(), self.task.request[:500], note[:500]))
-        self.task = None
+        task, self.task = self.task, None
         self.flash(note, max(least, len(note) * 70))
+        if task:
+            self.say(task, note, lambda finished: self.q.put(("call", lambda: self.go_on(finished))))
+
+    # ---- pointing ----
+    def start_pointing(self, x, y, label, seconds, answer=None):
+        """A pulsing ring that stays on its spot, also when the window under it moves."""
+        self.stop_pointing(False)
+        window = system.window_at(int(x), int(y))
+        self.pointing = {"x": x, "y": y, "label": label, "end": time.monotonic() + seconds, "answer": answer,
+                         "window": window, "rect": system.window_rect(window) if window else None}
+        system.button_down()  # forget earlier clicks
+        self.ink.lift()
+        self.dock.lift()
+        self.keep_pointing(self.pointing)
+
+    def keep_pointing(self, target):
+        if self.pointing is not target:
+            return
+        x, y, now = target["x"], target["y"], time.monotonic()
+        if target["window"]:
+            rect, first = system.window_rect(target["window"]), target["rect"]
+            if rect[2] <= rect[0] or rect[0] < -20000:  # closed or minimised
+                return self.stop_pointing(False)
+            x, y = x + rect[0] - first[0], y + rect[1] - first[1]
+        cx, cy = system.cursor()
+        if target["answer"] and system.button_down() and math.hypot(cx - x, cy - y) < self.dock.px(60):
+            return self.stop_pointing(True)
+        if now > target["end"]:
+            return self.stop_pointing(False)
+        self.draw_pointer(x - self.x0, y - self.y0, target["label"], now)
+        self.root.after(45, lambda: self.keep_pointing(target))
+
+    def draw_pointer(self, x, y, label, now):
+        px, draw = self.dock.px, self.surface
+        draw.delete("pointer")
+        r = px(26) + px(7) * math.sin(now * 6)
+        for size, color, width in ((r + px(3), "#14151c", px(7)), (r + px(3), "#6ef0ff", px(4))):
+            draw.create_oval(x - size, y - size, x + size, y + size, fill="", outline=color, width=width, tags="pointer")
+        above = y > px(130)  # the arrow comes from where there is room
+        way = -1 if above else 1
+        tip, tail = y + way * (r + px(8)), y + way * (r + px(48))
+        for color, width in (("#14151c", px(9)), ("#6ef0ff", px(5))):
+            draw.create_line(x, tail, x, tip, fill=color, width=width, capstyle="round", joinstyle="round", tags="pointer")
+            draw.create_line(x - px(9), tip + way * px(10), x, tip, x + px(9), tip + way * px(10), fill=color, width=width,
+                             capstyle="round", joinstyle="round", tags="pointer")
+        if label:
+            half = len(label) * px(5) + px(14)
+            cx, cy = min(max(x, half + px(6)), self.w - half - px(6)), tail + way * px(20)
+            draw.create_rectangle(cx - half, cy - px(15), cx + half, cy + px(15), fill="#14151c", outline="#6ef0ff",
+                                  width=2, tags="pointer")
+            draw.create_text(cx, cy, text=label, fill="#f2f3f7", font=(system.font(10)[0], -px(15), "bold"), tags="pointer")
+
+    def stop_pointing(self, clicked):
+        target, self.pointing = self.pointing, None
+        if target:
+            self.surface.delete("pointer")
+            if target["answer"]:
+                target["answer"](clicked)
 
     def quit(self):
+        self.speaker.quiet()
         self.ears.close()
         if self.task:
             self.task.stop.set()
@@ -329,33 +448,50 @@ class Ghost(ScreenDraw):
             self.status_text.pack(side="left", fill="x", expand=True)
         self.dock.show("status", build)
 
-    def open_question(self, question, answer, detail=""):
+    def open_question(self, question, answer, detail="", frames=None):
         shown = time.monotonic()
+        self.confirming = frames is not None
 
         def choose(yes):
             if yes and time.monotonic() - shown < 0.8:
                 return  # a click already on its way when the card popped up
-            self.show_status("Going on" if yes else "Okay, not doing that")
+            self.confirming = False
+            self.speaker.quiet()
+            self.show_status("Going on" if yes else "Okay" if frames else "Okay, not doing that")
             answer(yes)
 
-        self.refuse = lambda: choose(False)
+        self.refuse, self.answer_design = lambda: choose(False), choose
 
         def build(f):
-            self.label(f, "Is this okay?", 9, "#ffc861", bold=True).pack(anchor="w")
+            self.label(f, "Is this what you mean?" if frames else "Is this okay?", 9, "#ffc861", bold=True).pack(anchor="w")
             self.label(f, question, 12).pack(anchor="w", pady=(2, 12))
             if detail:  # exactly what will happen, letter for letter
                 family = tkinter.font.nametofont("TkFixedFont").actual("family")
                 tk.Label(f, text=detail, bg="#20222d", fg=TEXT, font=(family, system.font(9)[1]), justify="left",
                          anchor="w", padx=self.dock.px(10), pady=self.dock.px(6)).pack(fill="x", pady=(0, 12))
+            if frames:
+                picture = tk.Label(f, bg=BODY, bd=0)
+                picture.pack(pady=(0, 8))
+                self.turn_around(picture, frames, 0)
             row = tk.Frame(f, bg=BODY)
             row.pack(anchor="e")
             px = self.dock.s
-            self.no = button(row, "No", None, lambda: choose(False), px)
-            self.yes = button(row, "Yes, do it", ASKING, lambda: choose(True), px)
+            self.no = button(row, "Not quite" if frames else "No", None, lambda: choose(False), px)
+            self.yes = button(row, "Yes, that's it" if frames else "Yes, do it", ASKING, lambda: choose(True), px)
             self.no.pack(side="left", padx=(0, 8))
             self.yes.pack(side="left")
         # Mouse only and never focused, so a stray Enter cannot approve anything.
         self.dock.show("question", build, asking=True, clickable=True)
+
+    def turn_around(self, picture, frames, n):
+        """Show the design being put together part by part, then turning. More frames may still arrive."""
+        if not picture.winfo_exists():
+            return
+        steps, views = frames
+        frame = steps[n] if n < len(steps) else views[(n - len(steps)) % len(views)] if views else steps[-1]
+        picture.image = ImageTk.PhotoImage(frame, master=picture)
+        picture.configure(image=picture.image)
+        self.root.after(170 if n < len(steps) else 90, lambda: self.turn_around(picture, frames, n + 1))
 
     def get_ready(self):
         """Can Ghost take a request now? Also moves the dock to where the user is."""
@@ -366,6 +502,7 @@ class Ghost(ScreenDraw):
                        "won't take control. Close that app and restart me.", 8000)
             return False
         self.set_mode(False)
+        self.speaker.quiet()
         if self.dock.kind != "prompt":
             self.user_window = system.foreground()
             self.monitor = control.active_monitor()
@@ -429,7 +566,7 @@ class Ghost(ScreenDraw):
         if problem and not (command and command.name in commands.HARMLESS):
             self.flash(problem + '. Say "help" for what I can do.', 10000)
             return
-        self.task = Task(self, text, self.monitor, command)
+        self.task = Task(self, text, self.monitor, command, spoken)
         if spoken:
             # Show what was heard for a moment, in time to stop a misheard request.
             def build(f):

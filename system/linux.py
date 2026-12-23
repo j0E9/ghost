@@ -351,6 +351,16 @@ def raise_window(window):
 
 
 @_locked
+def place_window(window, x, y, w, h):
+    big = _atom("_NET_WM_STATE_MAXIMIZED_VERT") in _property(_window(window), "_NET_WM_STATE")
+    if big:
+        window_action(window, "restore")
+    _message(_window(window), "_NET_MOVERESIZE_WINDOW", 0x2F00 | 1, x, y, w, h)  # x, y, width and height are given
+    if big:
+        window_action(window, "maximise")
+
+
+@_locked
 def show_desktop():
     _message(_root(), "_NET_SHOWING_DESKTOP", 1)
 
@@ -517,6 +527,57 @@ def media(action):
             raise OSError(f"That needs the {command[0]} program")
         _fake(X.KeyPress, code)
         _fake(X.KeyRelease, code)
+
+
+@_locked
+def button_down():
+    return bool(_root().query_pointer().mask & X.Button1Mask)
+
+
+# ---- Voice and connected devices ------------------------------------------
+def synthesize(text):
+    """The spoken text as the bytes of a .wav file."""
+    program = shutil.which("espeak-ng") or shutil.which("espeak")
+    if not program:
+        raise OSError("no voice: install espeak-ng")
+    return subprocess.run([program, "-v", "en", "--stdin", "--stdout"], input=text.encode(), check=True,
+                          capture_output=True, timeout=60).stdout
+
+
+def printers():
+    """[(name, is it the usual one)]"""
+    if not shutil.which("lpstat"):
+        return []
+    say = lambda *a: subprocess.run(["lpstat", *a], capture_output=True, text=True, timeout=15).stdout
+    usual = say("-d").rpartition(":")[2].strip()
+    return [(name, name == usual) for name in say("-e").split()]
+
+
+def print_file(path, printer, copies):
+    done = subprocess.run(["lp", "-d", printer, "-n", str(copies), "--", path], capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise OSError(done.stderr.strip()[:300])
+
+
+def devices():
+    rows = []
+    for name, command in (("USB", ["lsusb"]), ("Bluetooth", ["bluetoothctl", "devices"]), ("Sound", ["aplay", "-l"]),
+                          ("Drives", ["lsblk", "-o", "NAME,SIZE,TRAN,MODEL,MOUNTPOINT"])):
+        if shutil.which(command[0]):
+            try:
+                said = subprocess.run(command, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+            except subprocess.TimeoutExpired:
+                continue
+            if said.strip():
+                rows.append(f"{name}:\n{said.strip()}")
+    cameras = [f"/dev/{n}" for n in sorted(os.listdir("/dev")) if n.startswith("video")]
+    return "\n".join(rows + (["Cameras: " + ", ".join(cameras)] if cameras else []))[:6000]
+
+
+def blender():
+    """Where Blender is, or None. Set GHOST_BLENDER if it is somewhere unusual."""
+    places = [os.environ.get("GHOST_BLENDER", ""), shutil.which("blender") or "", "/snap/bin/blender"]
+    return next((p for p in places if p and os.path.isfile(p)), None)
 
 
 # ---- Apps ----------------------------------------------------------------
