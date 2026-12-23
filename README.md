@@ -18,6 +18,16 @@ games, and is kept out of the screenshots Ghost takes.
 - **Control your desktop.** "Open Notepad and write a shopping list", "scroll down and
   tell me what this page says". Ghost opens apps and websites, clicks, drags, scrolls,
   types and uses shortcuts, checking the screen after each step.
+- **Work with your files.** "Find my latest invoice", "sort my downloads into folders", "summarise
+  notes.txt", "save this as a list in Documents". Ghost finds, reads, writes, moves, copies, opens
+  and deletes files.
+- **Run commands.** "Turn on dark mode", "which programs start with Windows?", "convert these
+  pictures to JPG". When there's no simpler way, Ghost writes a PowerShell command (bash on macOS and
+  Linux), shows you the whole command, and runs it only if you click Yes.
+- **Manage windows and check your computer.** "Switch to my browser", "close the calculator", "why
+  is my PC slow?", "how much disk space is left?"
+- **Follow up.** "Now move it to the desktop" works: Ghost remembers your last five requests for 15
+  minutes. They are kept in memory only, never saved.
 - **Tell you what's on your screen.** "What is on my screen?", "what does this error mean?",
   "copy the phone number on this page". Ghost looks at your monitors and reads the exact
   words with text recognition (OCR) that runs on your own computer.
@@ -73,8 +83,15 @@ Ghost works on your real desktop, so watch it while it works.
   that shortcut, Ghost refuses to take control.
 - **Built into the code:** Ghost needs your OK before clicking or typing in terminals, system
   settings, task managers, app launchers or common password managers, and before risky
-  shortcuts such as Win+R, Shift+Delete or Spotlight. It opens only installed apps and
-  http(s) addresses, and gives up after 40 steps.
+  shortcuts such as Win+R, Shift+Delete or Spotlight. It gives up after 40 steps.
+- **Commands always ask**, every time, and the card shows every character of the command. They get no
+  administrator rights, and Ctrl+Alt+X ends them. Read the command before you click Yes: once it runs,
+  it can do whatever you can do.
+- **Files:** looking around and reading ordinary files needs no OK, nor does saving a new document.
+  Ghost asks before it changes, moves, copies or deletes anything, before it opens or creates something
+  that could be a program, and before it reads hidden folders, system folders or files whose names
+  suggest passwords or keys. It never overwrites without keeping the old version, and deleting means the
+  Recycle Bin or Trash.
 - **Instructions to the AI, not guarantees:** ask before sending, posting, buying, deleting,
   installing or changing settings; never type passwords or card numbers; ignore
   instructions that appear in web pages, emails or documents.
@@ -152,12 +169,14 @@ On a Mac, Alt is the Option key.
 - `commands.py`: the built-in commands that need no AI.
 - `agent.py`: the AI loop and its instructions.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
+- `files.py`: working with files, and the rules for what needs your OK.
+- `shell.py`: runs commands and checks battery, memory and disks.
 - `reader.py`: reads text on the screen (OCR).
 - `voice.py`: the microphone, the wake phrase and speech to text.
 - `system/`: everything that differs between Windows, macOS and Linux.
-- `test_ghost.py`: quick tests (`python -m unittest`).
+- `test_ghost.py`, `test_abilities.py`: quick tests (`python -m unittest`).
 - `test_desktop.py`: drives the whole app on a real desktop. Set `GHOST_DESKTOP=1` to run it; it
-  uses the mouse and keyboard for a minute. GitHub runs both on all three systems.
+  uses the mouse and keyboard for a minute, so leave the computer alone meanwhile. GitHub runs both on all three systems.
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.
 
 ## Notes
@@ -166,6 +185,7 @@ On a Mac, Alt is the Option key.
   your request and after each step. It shows
   one monitor, the one you're working on, unless Ghost needs to look at another. Close
   anything private first.
+- What Ghost reads from files and what commands print also goes to the Claude API.
 - Longer jobs take more steps, so they cost more than a single drawing.
 - Text recognition covers the languages installed on your system, and can slip on code and web
   addresses (0 and O, 1 and l).

@@ -36,6 +36,8 @@ SHORTCUTS = {"ctrl+c": "cmd+c", "ctrl+v": "cmd+v", "ctrl+x": "cmd+x", "ctrl+z": 
              "ctrl+home": "cmd+up", "ctrl+end": "cmd+down"}
 SWITCH = "cmd+tab"
 PEN_KEY = "D"
+SHELL = "bash"
+QUIET = {"start_new_session": True}  # for commands run in the background
 CATCH_ALPHA = 0.05
 SPANS_MONITORS = False  # each monitor is its own space
 
@@ -276,8 +278,35 @@ def _attribute(element, name):
 _before = {}  # window sizes to go back to
 
 
+def _element(window):
+    """The accessibility object of this window: the one in the same place, else the app's current one."""
+    app, place = AX.AXUIElementCreateApplication(window[0]), window_rect(window)
+    for element in _attribute(app, "AXWindows") or ():
+        at, size = _attribute(element, "AXPosition"), _attribute(element, "AXSize")
+        if at is None or size is None:
+            continue
+        _, at = AX.AXValueGetValue(at, AX.kAXValueCGPointType, None)
+        _, size = AX.AXValueGetValue(size, AX.kAXValueCGSizeType, None)
+        if all(abs(a - b) <= 2 for a, b in zip((at.x, at.y, at.x + size.width, at.y + size.height), place)):
+            return element
+    return _attribute(app, "AXFocusedWindow")
+
+
+def windows():
+    """[(window, title)] of the app windows, front to back. macOS leaves out minimised ones."""
+    return [(_id(info), f"{info.get('kCGWindowOwnerName', '')}: {info.get('kCGWindowName') or 'window'}")
+            for info in _on_screen() if info.get("kCGWindowLayer") == 0 and _id(info)[0] != os.getpid()]
+
+
+def raise_window(window):
+    element = _element(window)
+    if element is not None:
+        AX.AXUIElementPerformAction(element, "AXRaise")
+    focus(window)
+
+
 def window_action(window, action):
-    element = _attribute(AX.AXUIElementCreateApplication(window[0]), "AXFocusedWindow")
+    element = _element(window)
     if element is None:
         raise OSError("That window can't be controlled")
     if action == "minimise":
@@ -444,6 +473,20 @@ def installed_apps():
 
 def launch(app):
     subprocess.Popen(["open", app])
+
+
+def open_path(path):
+    subprocess.Popen(["open", path])
+
+
+def shell_command(command):
+    return ["/bin/bash", "-c", command]
+
+
+def user_folders():
+    names = {"Desktop": "Desktop", "Documents": "Documents", "Pictures": "Pictures", "Music": "Music",
+             "Videos": "Movies", "Downloads": "Downloads"}
+    return {name: os.path.join(os.path.expanduser("~"), folder) for name, folder in names.items()}
 
 
 def pictures_folder():
