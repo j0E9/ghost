@@ -143,7 +143,7 @@ class Dock:
     def __init__(self, root, on_click, monitor=0):
         self.root, self.on_click = root, on_click
         self.s = system.scale()
-        self.W, self.H, self.margin = self.px(720), self.px(420), self.px(26)
+        self.W, self.H, self.margin = self.px(720), self.px(460), self.px(26)
         self.rest_size = self.px(54)
 
         self.kind = "rest"
