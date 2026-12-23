@@ -35,17 +35,19 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb openbox xfwm4 dbus-x11 xterm tesseract-ocr libportaudio2 fonts-dejavu-core
+          sudo apt-get install -y -q xvfb openbox xfwm4 dbus-x11 xterm tesseract-ocr libportaudio2 espeak-ng fonts-dejavu-core
       - run: python -m pip install -q -r requirements.txt
       - name: Unit tests
         shell: bash
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m unittest -v test_ghost
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} python -m unittest -v test_ghost test_abilities test_jarvis test_quick_math
       - name: Whole app on a real desktop
+        timeout-minutes: 6
         if: runner.os != 'Linux'
         env: {GHOST_DESKTOP: "1"}
         shell: bash
         run: mkdir -p pictures && python -m unittest -v test_desktop
       - name: Whole app on a virtual desktop
+        timeout-minutes: 6
         if: runner.os == 'Linux'
         env: {GHOST_DESKTOP: "1"}
         run: |

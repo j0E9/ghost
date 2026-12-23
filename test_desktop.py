@@ -1,6 +1,7 @@
 """Drives the whole app on a real desktop: mouse, keyboard, hotkeys, drawing, reading, the dock.
 
-It takes over the mouse and keyboard for about a minute, so it only runs when asked:
+It takes over the mouse and keyboard for about a minute, so it only runs when asked. Do not use the
+computer meanwhile; it gives up when its own window is not in front.
 
     GHOST_DESKTOP=1 python -m unittest -v test_desktop        (macOS, Linux)
     $env:GHOST_DESKTOP=1; python -m unittest -v test_desktop  (Windows PowerShell)
@@ -66,8 +67,13 @@ class DesktopTest(unittest.TestCase):
         _, left, top, w, h = system.monitors()[0]
         cls.target = subprocess.Popen([sys.executable, script, cls.state_file, str(left + 120), str(top + 90)])
         cls.wait(3)
-        if system.OS == "macOS":  # it does not always let a program that was just started come to the front
-            system.focus((cls.target.pid, 0))
+        for _ in range(8):  # a new window does not always come to the front by itself
+            if system.OS == "Windows" or system.window_pid(system.foreground()) == cls.target.pid:
+                break
+            window = next((w for w, _ in system.windows() if system.window_pid(w) == cls.target.pid),
+                          (cls.target.pid, 0) if system.OS == "macOS" else None)
+            if window:
+                system.focus(window)
             cls.wait(1)
 
     @classmethod
@@ -78,7 +84,22 @@ class DesktopTest(unittest.TestCase):
         ghost.Listener.start = cls.mic
         cls.folder.cleanup()
 
+    def setUp(self):
+        """Never type or click while somebody is using the computer: that would land in their window."""
+        if type(self).in_use:
+            self.skipTest("somebody is using this computer")
+        if self.target.poll() is None and not self._testMethodName.startswith("test_00"):
+            end = time.time() + 5
+            while system.window_pid(system.foreground()) != self.state()["pid"]:
+                if time.time() > end:
+                    type(self).in_use = True
+                    self.fail("Another window is in front, so nothing more is typed or clicked. "
+                              "Leave the mouse and keyboard alone and run this again")
+                self.wait(0.1)
+
     # -- helpers --
+    in_use = False
+
     @classmethod
     def wait(cls, seconds):
         end = time.time() + seconds
@@ -319,7 +340,7 @@ class DesktopTest(unittest.TestCase):
         answers = []
         self.app.get_ready()
         task = self.app.task = ghost.Task(self.app, "", self.app.monitor)
-        asking = threading.Thread(target=lambda: answers.append(task.approve("Send the test message?")))
+        asking = threading.Thread(target=lambda: answers.append(task.approve("Send the test message?")), daemon=True)
         asking.start()
         self.wait(1.6)
         self.picture("question")
@@ -334,6 +355,90 @@ class DesktopTest(unittest.TestCase):
         self.app.task = None
         self.assertEqual(system.window_pid(system.foreground()), self.state()["pid"], "focus did not go back")
         self.dock.rest()
+
+    def click(self, widget):
+        system.set_cursor(widget.winfo_rootx() + widget.winfo_width() // 2,
+                          widget.winfo_rooty() + widget.winfo_height() // 2)
+        self.wait(0.3)
+        system.button("left", True)
+        self.wait(0.1)
+        system.button("left", False)
+
+    def test_10a_longest_approval_card_fits(self):
+        self.app.get_ready()
+        task = self.app.task = ghost.Task(self.app, "", self.app.monitor)
+        detail = "\n".join(f"{i:02} " + "W" * 73 for i in range(14))
+        answers = []
+        asking = threading.Thread(target=lambda: answers.append(task.approve("Run this command? " + "word " * 36, detail)), daemon=True)
+        asking.start()
+        self.wait(1.8)
+        self.picture("long-question")
+        win, dock = self.dock.content, self.dock
+        x0, y0, x1, y1 = dock.body_box(dock.w.target, dock.h.target)
+        self.assertGreaterEqual(y0, 0, "the card is taller than its window")
+        self.assertGreaterEqual(x0, 0, "the card is wider than its window")
+        self.assertLessEqual(win.winfo_rootx() + win.winfo_width(), dock.x + x1)
+        self.assertGreaterEqual(win.winfo_rooty(), dock.y + y0)
+        self.click(self.app.no)
+        self.until(lambda: answers == [False], "the No button did not answer")
+        self.app.task = None
+        self.dock.rest()
+
+    def test_10b_whole_request(self):
+        """A scripted Claude: finds the test window behind another one, saves a file and runs a command."""
+        from test_ghost import FakeClient, call
+        other = subprocess.Popen([sys.executable, "-c", "import tkinter as tk; r = tk.Tk(); r.title('In the way'); "
+                                  "r.geometry('500x300+200+200'); r.after(300, lambda: (r.lift(), r.focus_force())); r.mainloop()"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.until(lambda: "In the way" in str(system.windows()), "the second window did not appear")
+        self.wait(1)
+        if system.OS == "macOS":
+            system.focus((other.pid, 0))
+            self.wait(1)
+        self.assertEqual(system.window_pid(system.foreground()), other.pid)
+        number = next(i for i, (w, _) in enumerate(system.windows()) if system.window_pid(w) == self.state()["pid"])
+        file = os.path.join(self.folder.name, "note.txt")
+        client = FakeClient([call("list_windows", {}, False), call("use_window", {"number": number, "action": "front"}, False)],
+                            [call("run_command", {"command": f"echo hello > '{file}'", "purpose": "Save a greeting",
+                                                  "seconds": 30}, False)], "All done")
+        make, self.app.make_client = self.app.make_client, lambda: client
+        self.addCleanup(setattr, self.app, "make_client", make)
+        self.app.get_ready()
+        self.app.submit("tidy up my notes for me please")
+        self.until(lambda: self.dock.kind == "question", "no approval card for the command", 20)
+        self.assertEqual(system.window_pid(system.foreground()), self.state()["pid"], "the window did not come to the front")
+        self.assertFalse(os.path.exists(file), "the command ran before the user allowed it")
+        self.wait(1.4)
+        self.picture("command")
+        self.click(self.app.yes)
+        self.until(lambda: self.note() == "All done", "the request did not finish", 30)
+        self.assertTrue(os.path.exists(file))
+        self.assertEqual(self.app.earlier()[-1], ("tidy up my notes for me please", "All done"))
+        self.dock.rest()
+
+    def test_10c_pointing_waits_for_the_click(self):
+        s, answers = self.state(), []
+        x, y = s["x"] + s["w"] // 2, s["y"] + s["h"] // 2
+        system.set_cursor(x + 250, y + 200)
+        self.app.start_pointing(x, y, "Click here", 20, answers.append)
+        self.wait(0.6)
+        self.picture("pointing")
+        self.assertEqual(answers, [])
+        before = self.state()["clicks"]
+        system.set_cursor(x, y)
+        self.wait(0.2)
+        system.button("left", True)
+        self.wait(0.15)
+        system.button("left", False)
+        self.until(lambda: answers == [True], "the click was not noticed")
+        self.until(lambda: self.state()["clicks"] != before, "the pointer swallowed the click")
+
+    def test_10d_move_a_window(self):
+        window = next(w for w, _ in system.windows() if system.window_pid(w) == self.state()["pid"])
+        x0, y0, x1, y1 = system.window_rect(window)
+        system.place_window(window, x0 + 60, y0 + 40, x1 - x0, y1 - y0)
+        self.until(lambda: abs(system.window_rect(window)[0] - x0 - 60) < 12, "the window did not move")
 
     def test_11_windows(self):
         width = self.state()["width"]

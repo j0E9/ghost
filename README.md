@@ -18,6 +18,27 @@ games, and is kept out of the screenshots Ghost takes.
 - **Control your desktop.** "Open Notepad and write a shopping list", "scroll down and
   tell me what this page says". Ghost opens apps and websites, clicks, drags, scrolls,
   types and uses shortcuts, checking the screen after each step.
+- **Work with your files.** "Find my latest invoice", "sort my downloads into folders", "summarise
+  notes.txt", "save this as a list in Documents". Ghost finds, reads, writes, moves, copies, opens
+  and deletes files.
+- **Run commands.** "Turn on dark mode", "which programs start with Windows?", "convert these
+  pictures to JPG". When there's no simpler way, Ghost writes a PowerShell command (bash on macOS and
+  Linux), shows you the whole command, and runs it only if you click Yes.
+- **Manage windows and check your computer.** "Switch to my browser", "close the calculator", "why
+  is my PC slow?", "how much disk space is left?"
+- **Point things out, live.** "Where is the save button?", "show me how to change my wallpaper".
+  A pulsing ring and arrow mark the spot and follow the window if it moves. When you ask to be shown
+  how, Ghost points at each step and waits for you to click it.
+- **Design in 3D.** "Build a wooden chair in 3D". Ghost puts it together on the screen and turns it
+  around: say "yes", or what to change ("make the legs longer"). Once you confirm, it saves a `.glb` and a
+  `.blend` file in Documents, Ghost designs. Designs are made of simple parts, so expect furniture,
+  buildings and objects rather than lifelike people or animals. `.blend` needs
+  [Blender](https://www.blender.org) on your computer; `.glb` does not.
+- **Use what's connected.** "Put this window on my other monitor", "print notes.txt twice", "what's
+  connected to my PC?". Ghost uses monitors and printers directly, and other devices through their app,
+  the system settings or a command. It always asks before printing.
+- **Follow up.** "Now move it to the desktop" works: Ghost remembers your last five requests for 15
+  minutes. They are kept in memory only, never saved.
 - **Tell you what's on your screen.** "What is on my screen?", "what does this error mean?",
   "copy the phone number on this page". Ghost looks at your monitors and reads the exact
   words with text recognition (OCR) that runs on your own computer.
@@ -43,6 +64,8 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Read my screen", "copy this window" | Shows or copies the exact words (OCR), without explaining them |
 | "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
 | "Calculate 15 plus 8", "what's 12 divided by 5", "convert 2 miles to km", "100 f in c" | Does simple sums (one operator) and converts length, weight and temperature |
+| "Where is the save button?", "point at Downloads" | Points at those words, if they are on the screen exactly once |
+| "Talk to me", "be quiet" | Answers out loud always, or never, until you restart Ghost |
 | "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |
 
 The whole request has to fit one of these. Anything else, such as "open Notepad and write a
@@ -55,10 +78,13 @@ Say **"Hey Ghost"** and what you want in one go: "Hey Ghost, open Notepad". Or s
 Ghost", wait for "I'm listening", then speak. Ghost shows what it heard for a moment before
 it starts, so you can stop it if it misheard.
 
+- **Ghost answers out loud** when you asked out loud, with the voice built into your computer. Then it
+  listens for a few seconds, so you can just go on talking, up to five times in a row.
+- **"Stop"** also ends its talking. While it talks it ignores everything else, so that it never obeys itself.
 - **"Stop"** stops Ghost while it works, with no wake phrase needed. It takes a second or
   more to be understood, so Ctrl+Alt+X is faster.
 - **"No"** turns down an approval card. "Yes" has to be clicked, so that a video or another
-  person cannot approve anything.
+  person cannot approve anything. Only a 3D design can be confirmed by voice.
 - **Ctrl+Alt+M** turns the microphone off and on. The green dot on the logo means it is on.
 - **Private:** speech is turned into text on your PC. Nothing is recorded to disk, and only
   requests beyond the built-in commands go to Claude. It understands English.
@@ -74,8 +100,15 @@ Ghost works on your real desktop, so watch it while it works.
   that shortcut, Ghost refuses to take control.
 - **Built into the code:** Ghost needs your OK before clicking or typing in terminals, system
   settings, task managers, app launchers or common password managers, and before risky
-  shortcuts such as Win+R, Shift+Delete or Spotlight. It opens only installed apps and
-  http(s) addresses, and gives up after 40 steps.
+  shortcuts such as Win+R, Shift+Delete or Spotlight. It gives up after 40 steps.
+- **Commands always ask**, every time, and the card shows every character of the command. They get no
+  administrator rights, and Ctrl+Alt+X ends them. Read the command before you click Yes: once it runs,
+  it can do whatever you can do.
+- **Files:** looking around and reading ordinary files needs no OK, nor does saving a new document.
+  Ghost asks before it changes, moves, copies or deletes anything, before it opens or creates something
+  that could be a program, and before it reads hidden folders, system folders or files whose names
+  suggest passwords or keys. It never overwrites without keeping the old version, and deleting means the
+  Recycle Bin or Trash.
 - **Instructions to the AI, not guarantees:** ask before sending, posting, buying, deleting,
   installing or changing settings; never type passwords or card numbers; ignore
   instructions that appear in web pages, emails or documents.
@@ -108,7 +141,7 @@ as Terminal, in System Settings > Privacy & Security. Then restart Ghost.
 **Linux** (package names for Ubuntu and Debian)
 
 ```bash
-sudo apt install python3-venv python3-tk tesseract-ocr libportaudio2 fonts-dejavu-core
+sudo apt install python3-venv python3-tk tesseract-ocr libportaudio2 espeak-ng cups-client fonts-dejavu-core
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python voice.py --download
@@ -151,14 +184,19 @@ On a Mac, Alt is the Option key.
 - `ghost.py`: start here. Hotkeys, requests and drawing.
 - `dock.py`: the logo and the animated dock.
 - `commands.py`: the built-in commands that need no AI.
+- `quick_math.py`: simple sums and unit conversions.
 - `agent.py`: the AI loop and its instructions.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
+- `files.py`: working with files, and the rules for what needs your OK.
+- `shell.py`: runs commands and checks battery, memory and disks.
+- `model3d.py`: 3D designs, their preview, and the `.glb` and `.blend` files.
+- `speech.py`: Ghost's voice.
 - `reader.py`: reads text on the screen (OCR).
 - `voice.py`: the microphone, the wake phrase and speech to text.
 - `system/`: everything that differs between Windows, macOS and Linux.
-- `test_ghost.py`: quick tests (`python -m unittest`).
+- `test_ghost.py`, `test_abilities.py`, `test_jarvis.py`, `test_quick_math.py`: quick tests (`python -m unittest`).
 - `test_desktop.py`: drives the whole app on a real desktop. Set `GHOST_DESKTOP=1` to run it; it
-  uses the mouse and keyboard for a minute. GitHub runs both on all three systems.
+  uses the mouse and keyboard for a minute, so leave the computer alone meanwhile. GitHub runs both on all three systems.
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.
 
 ## Notes
@@ -167,6 +205,8 @@ On a Mac, Alt is the Option key.
   your request and after each step. It shows
   one monitor, the one you're working on, unless Ghost needs to look at another. Close
   anything private first.
+- Set `GHOST_BLENDER` to the Blender program if Ghost does not find it.
+- What Ghost reads from files and what commands print also goes to the Claude API.
 - Longer jobs take more steps, so they cost more than a single drawing.
 - Text recognition covers the languages installed on your system, and can slip on code and web
   addresses (0 and O, 1 and l).

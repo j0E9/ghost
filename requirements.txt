@@ -1,5 +1,8 @@
 anthropic
+numpy
 pillow
+psutil
+send2trash
 faster-whisper
 sounddevice
 winrt-runtime; sys_platform == "win32"
@@ -7,7 +10,9 @@ winrt-Windows.Foundation; sys_platform == "win32"
 winrt-Windows.Foundation.Collections; sys_platform == "win32"
 winrt-Windows.Globalization; sys_platform == "win32"
 winrt-Windows.Graphics.Imaging; sys_platform == "win32"
+winrt-Windows.Media.Core; sys_platform == "win32"
 winrt-Windows.Media.Ocr; sys_platform == "win32"
+winrt-Windows.Media.SpeechSynthesis; sys_platform == "win32"
 winrt-Windows.Storage.Streams; sys_platform == "win32"
 pyobjc-framework-ApplicationServices; sys_platform == "darwin"
 pyobjc-framework-Cocoa; sys_platform == "darwin"

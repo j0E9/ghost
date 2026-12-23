@@ -24,7 +24,7 @@ HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type,
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
-HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media"}
+HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk"}
 
 
 class NotMine(Exception):
@@ -142,6 +142,13 @@ def parse(text, spoken=False):
         return Command("math", result, quick=True)
     if fits(r"(?:clear|erase|remove) (?:the |my |all |all the )?(?:screen|drawings?|ink)"):
         return Command("clear", quick=True)
+    if fits(r"be quiet|quiet|stop talking|don't talk|voice off"):
+        return Command("talk", False, quick=True)
+    if fits(r"talk to me|speak to me|start talking|voice on"):
+        return Command("talk", True, quick=True)
+    if found := (fits(r"point (?:at|to|out) (?:the |my )?(.+?)(?: button| link| menu| tab| icon)?(?: on (?:my|the) screen)?")
+                 or fits(r"where(?:'s| is) (?:the )?(.+?)(?: button| link| menu| tab| icon|(?: on (?:my|the) screen))+")):
+        return Command("point", found[1], quick=True)
     if fits(r"(?:take |make )?(?:a )?screenshot"):
         return Command("screenshot", quick=True)
     if found := fits(r"(read|copy) (?:all )?(?:the |my )?(?:text (?:on|from|in) )?(?:the |my |this )?(screen|window)"):
@@ -217,6 +224,23 @@ def open_app(target):
     return control.open_target(found)
 
 
+def point_at(words, desktop, ui):
+    """Point at these words on the screen, or leave it to Claude if they are not there exactly once."""
+    image = control.grab((desktop.left, desktop.top, desktop.left + desktop.mw, desktop.top + desktop.mh))
+    lines = reader.read(image)
+    desktop.check()
+    plain = lambda text: " ".join(re.findall(r"\w+", text.lower()))
+    wanted = plain(words)
+    hits = [n for n in lines if wanted and plain(n.text) == wanted]
+    if len(hits) != 1:
+        hits = [n for n in lines if wanted and re.search(rf"\b{re.escape(wanted)}\b", plain(n.text)) and len(n.text) < 60]
+    if len(hits) != 1:
+        raise NotMine(f"I can't tell which {words!r} you mean")
+    ui.point(desktop.left + hits[0].x * desktop.mw / image.width, desktop.top + hits[0].y * desktop.mh / image.height,
+             hits[0].text[:40], False)
+    return "Here it is"
+
+
 def run(command, desktop, ui):
     """Carry out a Command on the task's thread. Returns the note for the user."""
     name, arg, _ = command
@@ -239,6 +263,11 @@ def run(command, desktop, ui):
     if name == "clear":
         ui.clear()
         return "Cleared"
+    if name == "talk":
+        ui.talk(arg)
+        return "I'll answer out loud" if arg else "Okay, I'll stay quiet"
+    if name == "point":
+        return point_at(arg, desktop, ui)
     if name == "open":
         return open_app(arg)
     if name == "visit":
