@@ -44,7 +44,7 @@ from dock import ASKING, BODY, DIM, TEXT, Dock, button
 from panel import Panel
 from screen_draw import ScreenDraw
 from speech import Speaker
-from voice import Listener, interpret
+from voice import Listener, download, interpret
 
 
 NO_SIGN_IN = "I have no Claude API key yet: right-click my logo to add one."
@@ -220,6 +220,7 @@ class Ghost(ScreenDraw):
         self.design = None  # the latest 3D design
         self.pointing = None
         self.confirming = False
+        self.downloading = False  # the speech model
         self.entry = self.panel = None  # the type box and the settings, once they have been open
         self.past = []  # (when, request, closing note), so that "now do it again" makes sense
         self.refuse = None  # answers "no" to the open question
@@ -601,6 +602,30 @@ class Ghost(ScreenDraw):
             if self.user_window:
                 system.focus(self.user_window)
 
+    def download_speech(self):
+        """Fetch the speech model once, then start listening. Works on while the settings are closed."""
+        if self.downloading:
+            return
+        self.downloading = True
+
+        def work():
+            try:
+                download()
+                problem = ""
+            except Exception as e:
+                problem = f"I couldn't download it ({type(e).__name__}). Check your internet connection and try again"
+            self.q.put(("call", lambda: self.speech_arrived(problem)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def speech_arrived(self, problem):
+        self.downloading = False
+        if self.dock.kind == "settings":
+            self.panel.speech_arrived(problem)
+        elif not self.task and self.dock.kind in ("rest", "note"):
+            self.flash(problem or "I can hear you now", 6000)
+        if not problem and settings.get("mic") and not self.ears.running:
+            self.ears.start()
+
     def use_settings(self, changed=("mic", "talk")):
         """Bring what is already running in line with these settings. The others are looked up when needed."""
         if "talk" in changed:
@@ -700,8 +725,12 @@ DEMO = [
     {"kind": "text", "color": "#32ade6", "width": 37, "points": [500, 600], "text": "hello!"},
 ]
 
-if __name__ == "__main__":
+def main():
     app = Ghost()
     if "--demo" in sys.argv:  # draws a sample without calling the API
         app.root.after(500, lambda: app.start_drawing(DEMO))
     app.run()
+
+
+if __name__ == "__main__":
+    main()

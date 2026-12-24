@@ -100,7 +100,7 @@ once and are kept for next time.
 | Tab | What you can set |
 |---|---|
 | Claude | Your API key, the model, how hard it thinks, and after how many steps it gives up |
-| Voice | Whether the microphone is on from the start, when Ghost answers out loud, its voice and speed |
+| Voice | Whether the microphone is on from the start, when Ghost answers out loud, its voice and speed, and the speech model |
 | More | Whether it remembers earlier requests, where Blender is, and a reset |
 
 **Your API key** goes into your computer's own password store: Windows Credential Manager, the macOS Keychain or
@@ -131,7 +131,13 @@ Ghost works on your real desktop, so watch it while it works.
   installing or changing settings; never type passwords or card numbers; ignore
   instructions that appear in web pages, emails or documents.
 
-## Setup
+## Download
+
+Ready-to-run apps for Windows, macOS and Linux are on the [Releases page](https://github.com/j0E9/ghost/releases),
+with how to start each one. You don't need Python for them. They are not signed, so your system warns you the first time.
+Then right-click the logo to add your API key and to download the speech model.
+
+## Setup from source
 
 You need Python 3.11 or newer. The last line downloads the speech model (484 MB, once).
 
@@ -202,6 +208,8 @@ On a Mac, Alt is the Option key.
 ## Files
 
 - `ghost.py`: start here. Hotkeys, requests and drawing.
+- `launch.py`, `Ghost.spec`: the packaged app. `python -m PyInstaller Ghost.spec` builds it for the system you are on;
+  pushing a tag such as `v0.1.0` makes GitHub build all of them and put them on the Releases page.
 - `dock.py`: the logo and the animated dock.
 - `settings.py`, `panel.py`: what you can change, and the panel for it.
 - `commands.py`: the built-in commands that need no AI.

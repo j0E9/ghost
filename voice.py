@@ -4,7 +4,7 @@ voice.py - Ghost's ears: always listening for "Hey Ghost".
 Everything here runs on this PC. Sound is kept in memory only until it has been
 turned into text, nothing is saved, and text without the wake phrase is dropped.
 
-The speech model (Whisper small, 484 MB) is downloaded once with:
+The speech model (Whisper small, 484 MB) is downloaded once, from the settings or with:
     .\\.venv\\Scripts\\python.exe voice.py --download
 """
 
@@ -19,6 +19,23 @@ import speech
 MODEL = "Systran/faster-whisper-small"
 LANGUAGE = "en"
 RATE, BLOCK = 16000, 512  # 32 ms per block
+
+
+
+def download():
+    """Fetch the speech model, unless it is here already."""
+    from faster_whisper.utils import download_model
+    return download_model(MODEL)
+
+
+def downloaded():
+    from faster_whisper.utils import download_model
+    try:
+        download_model(MODEL, local_files_only=True)
+        return True
+    except Exception:
+        return False
+
 
 # Includes the ways Whisper tends to mishear it.
 WAKE = re.compile(r"\b(?:hey|hay|hi|hello|ok|okay)\b[\s,.!-]*\b(?:ghosts?|gost|goast)\b[\s,.!?:;-]*", re.I)
@@ -163,7 +180,7 @@ class Listener:
             return self.fail(stop, "Voice needs two more packages: run pip install -r requirements.txt")
         except Exception as e:
             missing = "LocalEntryNotFound" in type(e).__name__ or "snapshot" in str(e)
-            return self.fail(stop, "Voice needs its speech model: run voice.py --download once" if missing
+            return self.fail(stop, "To hear you I need a speech model. Right-click my logo and look under Voice" if missing
                              else f"Voice could not start: {e}"[:200])
         told = False
         while not stop.is_set():
@@ -218,8 +235,7 @@ class Listener:
 
 if __name__ == "__main__":
     if "--download" in sys.argv:
-        from faster_whisper.utils import download_model
         print("Downloading Whisper small (484 MB) from huggingface.co ...")
-        print("Ready:", download_model(MODEL))
+        print("Ready:", download())
     else:
         print(__doc__)
