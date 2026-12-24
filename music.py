@@ -3,12 +3,19 @@
 from pathlib import Path
 import re
 import tempfile
+from functools import lru_cache
 
 import files
 import system
 
 _CREATE = re.compile(r"(?:make|create) (?:a )?playlist (?:of|from|for) (.+)")
 _PLAY = re.compile(r"play (?:music by |songs by |the album |the artist )?(.+)")
+
+
+@lru_cache(maxsize=1)
+def playback_folder():
+    """Keep players' temporary queues available until Ghost exits."""
+    return tempfile.TemporaryDirectory(prefix="Ghost-playback-", ignore_cleanup_errors=True)
 
 
 def parse(low):
@@ -59,7 +66,7 @@ def run(query, kinds, check):
     prefix = "Ghost-" + "-".join(terms)[:48] + "-"
     # Never overwrite a playlist or launch one supplied by another program.
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", suffix=".m3u8", prefix=prefix,
-                                     dir=root if create else None, delete=False) as out:
+                                     dir=root if create else playback_folder().name, delete=False) as out:
         out.write("#EXTM3U\n" + "\n".join(tracks) + "\n")
     count = f"{len(tracks)} track{'s' if len(tracks) != 1 else ''}"
     if not complete:
