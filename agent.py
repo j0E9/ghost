@@ -11,6 +11,7 @@ import model3d
 import settings
 import shell
 import system
+import timers
 from control import Stopped, open_target
 
 PATHS = "Full path, or one that starts with ~ or with Desktop, Documents, Downloads, Pictures, Music or Videos"
@@ -443,10 +444,24 @@ TOOLS = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "set_timer",
+        "description": "Only when the user requests a timer or reminder. It rings locally while Ghost is open. "
+                       "Use an empty label for a plain timer. It cannot run actions.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "seconds": {"type": "integer", "minimum": 1, "maximum": timers.MOST},
+                "label": {"type": "string", "maxLength": 200},
+            },
+            "required": ["seconds", "label"],
+            "additionalProperties": False,
+        },
+    },
     {"type": "computer_toolset_20260801"},
 ]
 
-STATUS = {"type": "Typing", "key": "Pressing keys", "hold_key": "Pressing keys", "scroll": "Scrolling",
+STATUS = {"set_timer": "Setting a timer", "type": "Typing", "key": "Pressing keys", "hold_key": "Pressing keys", "scroll": "Scrolling",
           "wait": "Waiting", "screenshot": "Looking", "zoom": "Looking closer", "draw": "Drawing",
           "select_monitor": "Looking at the other screen", "ask_permission": "Waiting for you",
           "read_text": "Reading", "copy_text": "Copying", "list_folder": "Looking in a folder",
@@ -561,6 +576,13 @@ class Agent:
                 if gate[0]:
                     self.allowed.add(gate[0])
             return self.desktop.perform(name, args)
+        if name == "set_timer":
+            seconds, label = args.get("seconds"), args.get("label", "")
+            if type(seconds) is not int or not 1 <= seconds <= timers.MOST:
+                raise ValueError("Choose a whole number of seconds from 1 to 86400")
+            if not isinstance(label, str) or len(label) > 200:
+                raise ValueError("Use a reminder of at most 200 characters")
+            return timers.add(seconds, label.strip())
         if name == "draw":
             self.ui.draw(args["items"], self.desktop)
             return "Drawn"
