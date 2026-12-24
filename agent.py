@@ -507,9 +507,9 @@ PASSIVE = {"show_links", "show_pictures", "screenshot", "zoom", "read_text", "co
            "write_file", "move_files", "delete_files", "system_info", "list_windows", "list_devices", "design_3d", "export_3d", "print_file"}
 
 
-# Basic versions avoid requiring dynamic filtering or server-side code execution.
-WEB_SEARCH = {"type": "web_search_20250305", "name": "web_search", "max_uses": 4}
-WEB_FETCH = {"type": "web_fetch_20250910", "name": "web_fetch", "max_uses": 2,
+# The configured Claude models support server-side filtering of web results.
+WEB_SEARCH = {"type": "web_search_20260318", "name": "web_search", "max_uses": 4}
+WEB_FETCH = {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 2,
              "max_content_tokens": 6000, "citations": {"enabled": True}}
 
 
@@ -537,7 +537,7 @@ def link_items(items):
     return result
 
 
-def ask(client, messages, model, effort):
+def ask(client, messages, model, effort, container=None):
     # If Claude declines, let the API retry on a fallback model. Haiku has none.
     fallback = {} if "haiku" in model else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     return client.beta.messages.create(
@@ -548,6 +548,7 @@ def ask(client, messages, model, effort):
         messages=messages,
         cache_control={"type": "ephemeral"},
         output_config={"effort": effort},
+        **({"container": container} if container else {}),
         **fallback,
     )
 
@@ -592,9 +593,14 @@ class Agent:
         ])
         messages = [{"role": "user", "content": content}]
         try:
+            container = None
             for _ in range(self.steps):
                 self.ui.status("Thinking")
-                response = ask(self.client, messages, self.model, self.effort)
+                response = ask(self.client, messages, self.model, self.effort, container)
+                # Reuse the remote search session only within this request.
+                session = getattr(response, "container", None)
+                if session is not None:
+                    container = session.id
                 d.check()
                 if response.stop_reason == "pause_turn":
                     messages.append({"role": "assistant", "content": response.content})

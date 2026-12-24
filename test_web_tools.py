@@ -38,11 +38,16 @@ class WebToolsTest(unittest.TestCase):
         show = NS(type="tool_use", name="show_links", id="1", input={"title": "Pick", "items": [self.item]})
         self.ui.show_links.return_value = "Closed"
         create.side_effect = [
-            NS(stop_reason="pause_turn", content=[block]),
+            NS(stop_reason="pause_turn", content=[block], container=NS(id="search-session")),
             NS(stop_reason="tool_use", content=[show]),
             NS(stop_reason="end_turn", content=[NS(type="text", text="Closed")])]
         self.assertEqual(self.a.run("Find a video about otters"), "Closed")
+        self.assertNotIn("container", create.call_args_list[0].kwargs)
+        self.assertEqual(create.call_args_list[1].kwargs["container"], "search-session")
         args = create.call_args.kwargs
+        self.assertEqual(args["container"], "search-session")
+        self.assertIn("web_search_20260318", [t.get("type") for t in args["tools"]])
+        self.assertIn("web_fetch_20260318", [t.get("type") for t in args["tools"]])
         self.assertEqual(args["messages"][1], {"role": "assistant", "content": [block]})
         names = {t.get("name") for t in args["tools"]}
         self.assertTrue({"web_search", "web_fetch", "show_links", "show_pictures"} <= names)
