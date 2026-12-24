@@ -416,6 +416,7 @@ class FindAndReadTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = folder.name
+        os.mkdir(os.path.join(self.home, "Matrix extras.mkv"))  # a folder, never opened as a film
         for name in ("The.Matrix.1999.mkv", "matrix notes.txt", "Budget 2026.xlsx", "Paris beach.jpg"):
             with open(os.path.join(self.home, name), "w", encoding="utf-8") as f:
                 f.write("Hello from the notes")
@@ -446,6 +447,27 @@ class FindAndReadTest(unittest.TestCase):
         self.ui.read_aloud.assert_called_once_with("Hello from the notes")
         self.assertEqual(commands.parse("read my screen out loud").name, "aloud_screen")
         self.assertEqual(commands.parse("read this to me").name, "aloud_window")
+
+
+class MusicTest(unittest.TestCase):
+    def test_music_is_wired_in(self):
+        with mock.patch.object(commands.music, "parse", return_value="queen") as parse, \
+                mock.patch.object(commands.music, "run", return_value="Playing 12 songs by Queen") as run:
+            command = commands.parse("Play Queen.", spoken=True)
+            self.assertEqual(command[:2], ("music", "queen"))
+            self.assertIn("music", commands.HARMLESS)
+            desktop = mock.Mock()
+            self.assertEqual(commands.run(command, desktop, mock.Mock()), "Playing 12 songs by Queen")
+            parse.assert_called_with("play queen")
+            run.assert_called_once_with("queen", commands.KINDS["song"], desktop.check)
+            run.return_value = None
+            with self.assertRaises(commands.NotMine):  # Claude can find it online
+                commands.run(command, desktop, mock.Mock())
+
+    def test_other_requests_pass_by(self):
+        with mock.patch.object(commands.music, "parse", return_value=None):
+            self.assertEqual(commands.parse("play the song Bohemian Rhapsody").arg, ("open", "song", "bohemian rhapsody"))
+            self.assertEqual(commands.parse("pause").name, "media")
 
 
 class VoiceTest(unittest.TestCase):

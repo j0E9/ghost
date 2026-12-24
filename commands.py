@@ -15,6 +15,7 @@ from urllib.parse import quote_plus
 
 import control
 import files
+import music
 import notes
 import quick_math
 import psutil
@@ -26,11 +27,11 @@ import timers
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, play your music and make playlists, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
-HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery", "find"}
+HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery", "find", "music"}
 
 
 class NotMine(Exception):
@@ -160,6 +161,8 @@ def parse(text, spoken=False):
         return Command("routine_run" if found[0] == "run" else "routine", found)
     if found := notes.parse(low, said):
         return Command("note", found, quick=found[0] in ("read", "add"))
+    if (query := music.parse(low)) is not None:
+        return Command("music", query)
     for patterns, action in ((OPEN, "open"), (FIND, "find")):
         for pattern in patterns:
             found = fits(pattern)
@@ -307,7 +310,11 @@ def words_of(query):
 
 def locate(kind, query, desktop):
     found, complete = files.find_paths(words_of(query), "", desktop.check, 10, KINDS[kind])
-    return [p for p in found if kind != "folder" or os.path.isdir(p)], complete
+    if kind == "folder":
+        found = [p for p in found if os.path.isdir(p)]
+    elif KINDS[kind]:  # a folder can be called "Summer.mp4"
+        found = [p for p in found if os.path.isfile(p)]
+    return found, complete
 
 
 def find(action, kind, query, desktop, ui):
@@ -396,6 +403,11 @@ def run(command, desktop, ui):
         return HELP
     if name == "note":
         return notes.run(*arg, ui.approve)
+    if name == "music":
+        note = music.run(arg, KINDS["song"], desktop.check)
+        if note is None:
+            raise NotMine(f"There's no music like {arg} on this computer" if arg else "There's no music on this computer")
+        return note
     if name == "find":
         return find(*arg, desktop, ui)
     if name == "read_file":
