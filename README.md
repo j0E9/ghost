@@ -37,6 +37,9 @@ games, and is kept out of the screenshots Ghost takes.
 - **Use what's connected.** "Put this window on my other monitor", "print notes.txt twice", "what's
   connected to my PC?". Ghost uses monitors and printers directly, and other devices through their app,
   the system settings or a command. It always asks before printing.
+- **Search the web for you.** "Find me a video about making sourdough", "find a lamp like this one but
+  cheaper". Claude searches the web and shows the best matches in Ghost, each with its real website, and asks
+  whether one of them is it. Click one to open it, or "None of these".
 - **Follow up.** "Now move it to the desktop" works: Ghost remembers your last five requests for 15
   minutes. They are kept in memory only, never saved, and you can turn this off.
 - **Tell you what's on your screen.** "What is on my screen?", "what does this error mean?",
@@ -68,6 +71,7 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Find my file called invoice", "where is my budget file?", "find the matrix movie", "find my photos from Paris" | Searches your own folders by name and lists the newest matches |
 | "Open the movie The Matrix", "play the song Bohemian Rhapsody", "find my resume document and open it" | Opens the newest match. A film or song that isn't on your PC goes to Claude, which can look online |
 | "Play Queen", "play the album Abbey Road", "play my music", "make a playlist of Queen" | Plays the matching songs in your Music folder in your music player, or saves them as a playlist there. Music that isn't on your PC goes to Claude |
+| "What does a pangolin look like?", "show me pictures of the Eiffel Tower" | Shows up to 6 free pictures from Wikimedia Commons right in Ghost. Click Save under one to keep it in Pictures, Ghost (with its author's credit), or Close to forget them. Needs the internet, not Claude |
 | "Watch with me", then "what just happened?" or "explain this scene", and "stop watching" | Keeps a small picture of the screen every 3 seconds, for the last 90 seconds, so Claude can explain the scene. It can't hear the sound. Pictures stay in memory and are never saved. They go to Claude only with such a question, and Ghost asks you each time before sending them. Watching stops by itself after 3 hours. Films from some streaming apps show up black in screenshots |
 | "Read my screen out loud", "read this to me", "read the file meeting notes out loud" | Reads the words out loud. Say "stop" to end it |
 | "Take a note that the plumber comes at 3", "add milk to my shopping list", "what's on my shopping list?", "remove milk from my shopping list", "open my notes" | Keeps notes and lists as text files in Documents, Ghost. Ghost asks before clearing a list |

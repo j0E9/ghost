@@ -27,6 +27,8 @@ a Claude API key, which goes into the settings.
 import math
 import sys
 import threading
+import io
+import os
 import re
 import time
 import tkinter as tk
@@ -38,6 +40,7 @@ from PIL import ImageTk
 import commands
 import control
 import settings
+import pictures
 import timers
 from watcher import Watcher
 import system
@@ -106,6 +109,7 @@ class Task:
     def __init__(self, app, request, monitor, command=None, spoken=False):
         self.app, self.request, self.command, self.spoken = app, request, command, spoken
         self.read_out = False
+        self.card = False  # a card of pictures or links is up, so the closing note must not replace it
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
         self.window = app.user_window
@@ -159,6 +163,8 @@ class Task:
 
     # -- what the agent can ask of the screen --
     def status(self, text):
+        if self.card:  # pictures or links are up: they stay until the user closes them
+            return
         self.post(self.app.show_status, text)
 
     def approve(self, question, detail=""):
@@ -176,6 +182,24 @@ class Task:
 
     def talk(self, on):
         self.app.talk = on
+
+    def show_pictures(self, thing):
+        """Find a few free pictures of `thing` and show them, with Save and Close."""
+        found = pictures.search(thing, self.desktop.check)
+        if not found:
+            return f"I couldn't find pictures of {thing}"
+        self.card = True
+        self.post(self.app.show_pictures, thing, found)
+        return f"Here's what {thing} looks like"
+
+    def show_links(self, title, items):
+        """Show web results to choose from. `items`: [{"title", "url", "note"}], http(s) only."""
+        items = [i for i in items if str(i.get("url", "")).startswith(("https://", "http://"))][:8]
+        if not items:
+            raise ValueError("No web addresses to show")
+        self.card = True
+        self.post(self.app.show_links, str(title)[:120] or "Is it one of these?", items)
+        return f"Showed {len(items)} result{'s' * (len(items) != 1)}"
 
     def watch(self, on):
         if on:
@@ -454,7 +478,8 @@ class Ghost(ScreenDraw):
         if self.task:
             self.past.append((time.monotonic(), self.task.request[:500], note[:500]))
         task, self.task = self.task, None
-        self.flash(note, max(least, len(note) * 70))
+        if not (task and task.card):  # pictures or links stay up until the user closes them
+            self.flash(note, max(least, len(note) * 70))
         spoken = bool(task and task.read_out)
         if task and not task.read_out:
             spoken = self.say(task, note, lambda finished: self.q.put(("call", lambda: self.go_on(finished))))
@@ -462,6 +487,69 @@ class Ghost(ScreenDraw):
             self.keep_awake()  # the quiet only counts from the answer on
         if not spoken:
             self.prioritize()  # the only answer is on the screen
+
+    # ---- pictures and links ----
+    def show_pictures(self, thing, found, size=150):
+        """A small gallery. Each picture can be saved to Pictures, Ghost; Close forgets them all."""
+        from PIL import Image
+
+        def save(picture, button_label):
+            try:
+                path = pictures.save(picture, thing)
+            except OSError as e:
+                button_label.configure(text=f"Couldn't save: {e.strerror}")
+                return
+            button_label.configure(text="Saved \u2713 " + os.path.basename(path), fg=DIM, cursor="")
+            button_label.unbind("<Button-1>")
+
+        def build(f):
+            self.label(f, f"What {thing} looks like", 9, DIM, bold=True).pack(anchor="w")
+            grid = tk.Frame(f, bg=BODY)
+            grid.pack(pady=(6, 8))
+            px = self.dock.px(size)
+            for n, picture in enumerate(found):
+                cell = tk.Frame(grid, bg=BODY)
+                cell.grid(row=n // 3, column=n % 3, padx=4, pady=4)
+                image = Image.open(io.BytesIO(picture["data"]))
+                image.thumbnail((px, px))
+                photo = ImageTk.PhotoImage(image, master=cell)
+                shown = tk.Label(cell, image=photo, bg=BODY, bd=0, cursor="hand2")
+                shown.image = photo
+                shown.pack()
+                if picture.get("page"):
+                    shown.bind("<Button-1>", lambda e, url=picture["page"]: control.open_target(url))
+                link = tk.Label(cell, text="Save", bg=BODY, fg="#6ef0ff", font=system.font(9, True), cursor="hand2")
+                link.pack()
+                link.bind("<Button-1>", lambda e, p=picture, l=link: save(p, l))
+                tk.Label(cell, text=picture.get("credit", "")[:28], bg=BODY, fg=DIM, font=system.font(7)).pack()
+            row = tk.Frame(f, bg=BODY)
+            row.pack(anchor="e")
+            button(row, "Close", None, self.dock.rest, self.dock.s).pack()
+        self.dock.show("pictures", build, clickable=True)
+
+    def show_links(self, title, items):
+        """Results to choose from: clicking one opens it in the browser."""
+        from urllib.parse import urlsplit
+
+        def build(f):
+            self.label(f, title, 12).pack(anchor="w", pady=(0, 8))
+            for item in items:
+                host = (urlsplit(item["url"]).hostname or "").removeprefix("www.")
+                row = tk.Frame(f, bg="#20222d", cursor="hand2")
+                row.pack(fill="x", pady=2)
+                name = tk.Label(row, text=str(item.get("title") or host)[:90], bg="#20222d", fg=TEXT, anchor="w",
+                                font=system.font(10, True), justify="left", wraplength=self.dock.px(440))
+                name.pack(fill="x", padx=8, pady=(5, 0))
+                small = " \u00b7 ".join(x for x in (host, str(item.get("note", ""))[:120]) if x)
+                where = tk.Label(row, text=small, bg="#20222d", fg=DIM, anchor="w", font=system.font(8),
+                                 justify="left", wraplength=self.dock.px(440))
+                where.pack(fill="x", padx=8, pady=(0, 5))
+                for widget in (row, name, where):  # the real site is always shown, so a link cannot pose as another
+                    widget.bind("<Button-1>", lambda e, url=item["url"]: (control.open_target(url), self.dock.rest()))
+            bottom = tk.Frame(f, bg=BODY)
+            bottom.pack(anchor="e", pady=(8, 0))
+            button(bottom, "None of these", None, self.dock.rest, self.dock.s).pack()
+        self.dock.show("links", build, clickable=True)
 
     # ---- pointing ----
     def start_pointing(self, x, y, label, seconds, answer=None):

@@ -3,6 +3,8 @@
 Run: .\\.venv\\Scripts\\python.exe -m unittest
 """
 
+import io
+import json
 import threading
 import unittest
 from types import SimpleNamespace as NS
@@ -14,6 +16,7 @@ import control
 import system
 import files
 import notes
+import pictures
 import routines
 import tempfile
 import timers
@@ -521,6 +524,10 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(w.start().startswith("Watching with you"))
         self.assertTrue(grabbed.wait(2))
         self.assertTrue(w.on)
+        for _ in range(100):  # the picture is kept a moment after it is taken
+            if w.recent():
+                break
+            threading.Event().wait(0.02)
         self.assertEqual(len(w.recent()), 1)
         self.assertEqual(w.end(), "Stopped watching, and forgot what I saw")
         self.assertFalse(w.on)
@@ -619,6 +626,81 @@ class NaturalWakeTest(unittest.TestCase):
             app.prioritize.assert_called_once()
             ghost.Ghost.listen_now(app, "Anything else?", show=3)
             app.prioritize.assert_called_once()
+
+
+class PicturesAndLinksTest(unittest.TestCase):
+    def test_phrases(self):
+        for text, thing in [("What does a pangolin look like?", "pangolin"), ("show me pictures of the Eiffel Tower", "eiffel tower"),
+                            ("find me a photo of a red panda", "red panda")]:
+            self.assertEqual(commands.parse(text, spoken=True)[:2], ("pictures", thing), text)
+        self.assertIsNone(pictures.parse("what does this look like"))  # the screen: for Claude
+        self.assertEqual(commands.parse("show me pictures of my holiday").name, "find")  # files on this PC
+        for text in ("find a video about cooking", "find me a video of cats", "play a song about love"):
+            self.assertIsNone(commands.parse(text), text)  # Claude searches the web
+        self.assertEqual(commands.parse("find my holiday video").arg, ("find", "video", "holiday"))
+
+    def test_search_keeps_only_real_pictures(self):
+        answer = {"query": {"pages": {
+            "1": {"index": 2, "title": "File:Pangolin b.jpg", "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://u/b",
+                  "descriptionurl": "https://c/b", "extmetadata": {"Artist": {"value": "<a>Ann</a>"},
+                                                                  "LicenseShortName": {"value": "CC BY 4.0"}}}]},
+            "2": {"index": 1, "title": "File:Pangolin a.png", "imageinfo": [{"mime": "image/png", "thumburl": "https://u/a"}]},
+            "3": {"index": 3, "title": "File:Clip.ogv", "imageinfo": [{"mime": "video/ogg", "thumburl": "https://u/c"}]}}}}
+
+        def get(url, limit=0):
+            return (json.dumps(answer).encode(), "application/json") if "api.php" in url else (b"img", "image/jpeg")
+        with mock.patch.object(pictures, "_get", get):
+            found = pictures.search("pangolin")
+        self.assertEqual([p["title"] for p in found], ["Pangolin a", "Pangolin b"])
+        self.assertEqual(found[1]["credit"], "Ann, CC BY 4.0")
+        with mock.patch.object(pictures, "_get", return_value=(b'{"error": {}}', "")), \
+                mock.patch.object(pictures.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                pictures.search("pangolin")
+        with self.assertRaises(ValueError):
+            pictures._get("http://example.com/x")
+
+    def test_saving_never_overwrites(self):
+        from PIL import Image
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        data = io.BytesIO()
+        Image.new("RGB", (4, 4), "red").save(data, "PNG")
+        picture = {"title": "Pangolin", "credit": "Ann, CC BY 4.0", "page": "https://c/b", "data": data.getvalue()}
+        with mock.patch.object(pictures.system, "pictures_folder", return_value=folder.name):
+            os.makedirs(os.path.join(folder.name, "Ghost"))
+            leftover = os.path.join(folder.name, "Ghost", "pangolin 1 - credit.txt")
+            with open(leftover, "w") as f:
+                f.write("keep me")
+            first, second = pictures.save(picture, "pangolin"), pictures.save(picture, "pangolin")
+        self.assertEqual([os.path.basename(first), os.path.basename(second)], ["pangolin 2.jpg", "pangolin 3.jpg"])
+        with open(leftover) as f:
+            self.assertEqual(f.read(), "keep me")
+        with open(second[:-4] + " - credit.txt", encoding="utf-8") as f:
+            self.assertIn("CC BY 4.0", f.read())
+
+    def test_cards_stay_until_closed(self):
+        import ghost
+        task = mock.Mock(card=False)
+        task.desktop.check = lambda: None
+        with mock.patch.object(ghost.pictures, "search", return_value=[{"data": b""}]):
+            self.assertEqual(ghost.Task.show_pictures(task, "pangolin"), "Here's what pangolin looks like")
+        self.assertTrue(task.card)
+        task.post.assert_called_once()
+        task = mock.Mock(card=False)
+        note = ghost.Task.show_links(task, "Is it one of these?", [
+            {"title": "A", "url": "https://youtube.com/watch?v=1"}, {"title": "B", "url": "javascript:alert(1)"},
+            {"title": "C", "url": "file:///C:/x"}])
+        self.assertEqual(note, "Showed 1 result")
+        self.assertEqual(task.post.call_args.args[2], [{"title": "A", "url": "https://youtube.com/watch?v=1"}])
+        with self.assertRaises(ValueError):
+            ghost.Task.show_links(mock.Mock(), "x", [{"url": "ftp://x"}])
+        task = mock.Mock(card=True)
+        ghost.Task.status(task, "Thinking")
+        task.post.assert_not_called()  # no status over an open card
+        app = mock.Mock(task=mock.Mock(card=True, read_out=False, spoken=False, request="r"), past=[])
+        ghost.Ghost.finish(app, "Here's what pangolin looks like")
+        app.flash.assert_not_called()  # the gallery stays up
 
 
 class VoiceTest(unittest.TestCase):
