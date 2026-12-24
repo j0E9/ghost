@@ -47,6 +47,7 @@ from dock import ASKING, BODY, DIM, TEXT, Dock, button
 from panel import Panel
 from screen_draw import ScreenDraw
 from speech import Speaker
+import voice
 from voice import Listener, download, interpret
 
 
@@ -236,7 +237,7 @@ class Ghost(ScreenDraw):
         self.dock = None
         self.monitor = control.active_monitor()
         self.user_window = None
-        self.awake_until = 0
+        self.awake_until = self.woken = self.shown_until = 0
         settings.load()
         self.speaker = Speaker(lambda: (settings.get("voice"), settings.get("speed")))
         self.talk = None  # out loud: True always, False never, None when asked out loud
@@ -328,12 +329,14 @@ class Ghost(ScreenDraw):
             return
         state = ("speaking" if echo else "confirming" if self.dock.kind == "question" and self.confirming
                  else "asking" if self.dock.kind == "question" else "busy" if self.task
-                 else "awake" if self.dock.kind == "listening" else "idle")
+                 else "awake" if self.awake() else "idle")
         kind, request = interpret(text, state) or (None, "")
         if kind == "stop":
             self.stop_task()
             if state == "awake":
                 self.dock.rest()
+        elif kind == "sleep":
+            self.fall_asleep(now=True)
         elif kind == "no":
             self.refuse()
         elif kind in ("yes", "change") and self.confirming:
@@ -341,7 +344,11 @@ class Ghost(ScreenDraw):
         elif kind == "wake":
             self.listen_now()
         elif kind == "ask" and self.get_ready():
-            self.turns = self.turns + 1 if state == "awake" else 0
+            if state == "awake":
+                self.turns += 1
+                self.keep_awake()
+            else:
+                self.called()  # "Hey Ghost, open Word" starts a conversation too
             self.submit(request, spoken=True)
 
     def watch_area(self):
@@ -356,6 +363,7 @@ class Ghost(ScreenDraw):
             self.root.after(2000, lambda: self.ring(note))  # once the user is done with Ghost
             return
         self.flash(note, 60000)
+        self.prioritize()
         if self.talk is not False:
             self.speaker.say(note)
 
@@ -366,30 +374,61 @@ class Ghost(ScreenDraw):
             return True
         return False
 
+    # Without its name Ghost goes on listening for at most this many requests in a row, or this long
+    # since its name was last said, so that a television cannot keep the conversation going.
+    MOST_TURNS, LONGEST_AWAKE = 15, 15 * 60
+
+    def awake(self):
+        """Listening without its name: until the user has been quiet for a while (settings, "awake")."""
+        now = time.monotonic()
+        return (self.ears.running and now < self.awake_until and self.turns < self.MOST_TURNS
+                and now - self.woken < self.LONGEST_AWAKE)
+
+    def called(self):
+        """The user said Ghost's name: a new conversation."""
+        self.woken, self.turns = time.monotonic(), 0
+        self.keep_awake()
+
+    def keep_awake(self):
+        self.awake_until = time.monotonic() + settings.get("awake")
+
     def go_on(self, finished):
-        """After a spoken answer the user can just go on talking, a few times in a row.
+        """After a spoken answer the user can just go on talking, until they are quiet for a while."""
+        if finished and self.awake() and not self.task and self.dock.kind in ("note", "rest"):
+            self.keep_awake()
+            self.listen_now("Anything else?", show=3)
 
-        Not for ever: otherwise a television could keep the conversation going."""
-        if (finished and self.ears.running and not self.task and self.turns < 5
-                and self.dock.kind in ("note", "rest")):
-            self.listen_now("Anything else?", 7)
-
-    def listen_now(self, text="I'm listening...", seconds=8):
-        """Heard just "Hey Ghost": whatever is said next is the request."""
+    def listen_now(self, text="I'm listening...", show=6):
+        """Heard its name: whatever is said next is a request, and the next ones too while the user goes on."""
         if not self.get_ready():
             return
+        called = text == "I'm listening..."
+        if called:
+            self.called()
         self.dock.show("listening", lambda f: self.label(f, text, 12).pack(
             padx=(0, self.dock.px(120))))
-        self.awake_until = time.monotonic() + seconds
+        if called:
+            self.prioritize()  # the user just called Ghost; "Anything else?" may stay out of the way
+        self.shown_until = time.monotonic() + show
         self.fall_asleep()
 
-    def fall_asleep(self):
+    def fall_asleep(self, now=False):
+        """The listening card goes after a few seconds; listening itself only once the user is quiet."""
+        if now:
+            self.awake_until = 0
+            if not self.task:
+                self.flash(f'Okay. Say "{settings.get("name")}" when you need me', 2500)
+            return
         if self.dock.kind != "listening":
             return
-        if time.monotonic() > self.awake_until and not self.ears.hearing:
+        if time.monotonic() > self.shown_until and not self.ears.hearing:
             self.dock.rest()
         else:
             self.root.after(200, self.fall_asleep)
+
+    def prioritize(self):
+        """Something the user has to see: the dock shows even where it would otherwise keep out of the way."""
+        getattr(self.dock, "prioritize", lambda: None)()
 
     def stop_task(self):
         self.speaker.quiet()
@@ -416,8 +455,13 @@ class Ghost(ScreenDraw):
             self.past.append((time.monotonic(), self.task.request[:500], note[:500]))
         task, self.task = self.task, None
         self.flash(note, max(least, len(note) * 70))
+        spoken = bool(task and task.read_out)
         if task and not task.read_out:
-            self.say(task, note, lambda finished: self.q.put(("call", lambda: self.go_on(finished))))
+            spoken = self.say(task, note, lambda finished: self.q.put(("call", lambda: self.go_on(finished))))
+        if task and task.spoken:
+            self.keep_awake()  # the quiet only counts from the answer on
+        if not spoken:
+            self.prioritize()  # the only answer is on the screen
 
     # ---- pointing ----
     def start_pointing(self, x, y, label, seconds, answer=None):
@@ -671,6 +715,7 @@ class Ghost(ScreenDraw):
 
     def use_settings(self, changed=("mic", "talk")):
         """Bring what is already running in line with these settings. The others are looked up when needed."""
+        voice.set_name(settings.get("name"))
         if "talk" in changed:
             self.talk = {"always": True, "never": False}.get(settings.get("talk"))
         # Only when it was about the microphone: it may be off for now with the shortcut.

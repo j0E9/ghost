@@ -3,6 +3,7 @@ panel.py - Ghost's settings, shown in the dock. Every change counts at once and 
 """
 
 import os
+import re
 import threading
 import tkinter as tk
 
@@ -232,6 +233,15 @@ class Panel:
             else:
                 self.button(row, "Download speech model", self.download, True)
                 self.app.label(row, "484 MB, once. I need it to hear you.", 9, DIM).pack(side="left", padx=self.px(4))
+        row = self.row(page, "My name")
+        self.button(row, "Save", self.save_name, True, side="right")
+        self.field(row).pack(side="left", fill="x", expand=True)
+        self.entry.insert(0, settings.get("name"))
+        self.entry.bind("<Return>", lambda e: self.save_name())
+        self.choose(page, "Keep listening", "awake", [(20, "20 s"), (60, "1 min"), (180, "3 min"), (600, "10 min")])
+        note = self.row(page, "")
+        self.app.label(note, "After my name, you can go on talking without it until you're quiet this long. "
+                             '"That\'s all" ends it sooner.', 9, DIM).pack(side="left")
         self.choose(page, "Answer aloud", "talk", [("asked", "When I speak"), ("always", "Always"), ("never", "Never")])
         row = self.row(page, "Voice")
         names = [name for name, _ in self.voices]
@@ -265,6 +275,14 @@ class Panel:
         row = self.row(page, "Start over")
         self.button(row, "Reset settings", lambda: self.twice(
             "reset", "Click Reset settings again to undo all your changes. Your API key stays", self.reset))
+
+    def save_name(self):
+        name = " ".join(self.entry.get().split())
+        if not re.fullmatch(r"[A-Za-z][A-Za-z' -]{1,23}", name):
+            return self.say("Use a name of 2 to 24 letters", BAD)
+        self.entry = None
+        self.change("name", name)
+        self.say(f'Saved. Say "Hey {name}" or "{name}, ..."', GOOD)
 
     def save_blender(self):
         place = self.entry.get().strip().strip('"')
