@@ -404,6 +404,13 @@ class NotesAndRoutinesTest(unittest.TestCase):
         self.assertEqual(self.say("forget good morning"), 'Forgot "good morning"')
         self.assertIsNone(commands.parse("good morning"))
 
+    def test_routine_never_hands_over_to_claude(self):
+        self.say("When I say party, flip a coin, then play missing artist, then open Notepad")
+        with mock.patch.object(commands.music, "run", return_value=None):
+            note = self.say("party")
+        self.assertRegex(note, r'^(Heads|Tails)\. I stopped at "play missing artist": ')
+        commands.open_app.assert_not_called()  # the steps after it don't run
+
     def test_chance_and_battery(self):
         self.assertIn(self.say("flip a coin"), ("Heads", "Tails"))
         self.assertTrue(1 <= int(self.say("pick a number between 10 and 1")) <= 10)
