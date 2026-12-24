@@ -17,6 +17,7 @@ import control
 import files
 import music
 import notes
+import pictures
 import quick_math
 import psutil
 import reader
@@ -27,11 +28,11 @@ import timers
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, watch a film with you so you can ask what just happened, play your music and make playlists, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, show you pictures of anything, watch a film with you so you can ask what just happened, play your music and make playlists, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
-HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery", "find", "music"}
+HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery", "find", "music", "pictures"}
 
 
 class NotMine(Exception):
@@ -54,7 +55,7 @@ KIND_WORDS = {"picture": "photo", "image": "photo", "movie": "video", "film": "v
               "music": "song", "pdf": "document"}
 _KIND = r"(?P<k>file|folder|document|photo|picture|image|video|movie|film|song|track|pdf)s?"
 _WHERE = r"(?: (?:on|in) (?:my |this |the )?(?:computer|pc|laptop|files|system|drive))?"
-FIND = [rf"(?:find|search for|look for|locate|where(?:'s| is| are)) (?:my |the |a |an )?{_KIND} (?:called |named |about )?(?P<q>.+?){_WHERE}",
+FIND = [rf"(?:find|search for|look for|locate|where(?:'s| is| are)) (?:my |the |a |an )?{_KIND} (?:called |named )?(?P<q>.+?){_WHERE}",
         rf"(?:find|search for|look for|locate|where(?:'s| is| are)) (?:my |the |a |an )?(?P<q>.+?) {_KIND}{_WHERE}"]
 _AND_OPEN = rf"{_WHERE} and (?:open|play|show|watch) (?:it|them)"
 OPEN = [rf"(?:open|play|watch|show me|find and open) (?:my |the |a |an )?{_KIND} (?:called |named )?(?P<q>.+?){_WHERE}",
@@ -163,10 +164,16 @@ def parse(text, spoken=False):
         return Command("note", found, quick=found[0] in ("read", "add"))
     if (query := music.parse(low)) is not None:
         return Command("music", query)
+    if thing := pictures.parse(low):
+        return Command("pictures", thing, True)
+    # "Find a video about cooking" is for the web; "find my holiday video" and "the matrix movie" for this PC.
+    web = re.match(r"(?:find|search for|look for|show|get|play|watch)(?: me)? (?:a|an|some|any) |.* about ", low)
     for patterns, action in ((OPEN, "open"), (FIND, "find")):
         for pattern in patterns:
             found = fits(pattern)
             # A plain name only: "the file I saved yesterday in Word" needs Claude.
+            if found and web and KIND_WORDS.get(found["k"], found["k"]) in ("video", "song", "photo"):
+                return None
             if found and len(found["q"].split()) <= 5 and not re.search(
                     r"\b(?:i|that|which|with|in|and|then|to|for|yesterday|today|last|recent|latest|newest)\b", found["q"]) \
                     and not set(found["q"].split()) <= {"my", "the", "all", "folder", "folders", *KINDS, *KIND_WORDS}:
@@ -327,7 +334,7 @@ def find(action, kind, query, desktop, ui):
     found, complete = locate(kind, query, desktop)
     what = "file" if kind == "file" else kind
     if not found:
-        if action == "open" and kind in ("video", "song"):
+        if kind in ("video", "song", "photo"):
             raise NotMine(f"There's no {what} called {query} on this computer")  # Claude can look online
         return f"I couldn't find a {what} called {query}" + ("" if complete else ". I didn't have time to look everywhere")
 
@@ -415,6 +422,8 @@ def run(command, desktop, ui):
         if note is None:
             raise NotMine(f"There's no music like {arg} on this computer" if arg else "There's no music on this computer")
         return note
+    if name == "pictures":
+        return ui.show_pictures(arg)
     if name == "find":
         return find(*arg, desktop, ui)
     if name == "read_file":
