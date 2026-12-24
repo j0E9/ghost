@@ -37,6 +37,16 @@ games, and is kept out of the screenshots Ghost takes.
 - **Use what's connected.** "Put this window on my other monitor", "print notes.txt twice", "what's
   connected to my PC?". Ghost uses monitors and printers directly, and other devices through their app,
   the system settings or a command. It always asks before printing.
+- **Use Home Assistant (optional).** Ask "Which lights are on?", "Turn off light.desk" or
+  "Run scene.movie". Ghost can read sensors, switch lights, fans, switches and input booleans,
+  and start scenes and scripts. It asks before every change. Check what a scene or script
+  does before approving it. A successful request means Home Assistant accepted the command.
+  - Before starting Ghost, set GHOST_HOME_URL to your server base URL (HTTPS, or
+    http://127.0.0.1:8123 on the same computer) and GHOST_HOME_TOKEN to a long-lived
+    access token from your Home Assistant profile. Use a dedicated account with limited access.
+    Restart Ghost after changing these environment variables. Keep the token out of chat and Git.
+  - This uses Claude. Matching entity IDs and states are shared with Claude, up to 100 per
+    lookup. Ask for a specific room or name to narrow the results.
 - **Follow up.** "Now move it to the desktop" works: Ghost remembers your last five requests for 15
   minutes. They are kept in memory only, never saved, and you can turn this off.
 - **Tell you what's on your screen.** "What is on my screen?", "what does this error mean?",

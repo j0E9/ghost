@@ -160,3 +160,8 @@ def check_key(value):
     except Exception:  # such as characters that cannot be in a key
         return False, "That doesn't look like an API key"
     return True, "Saved. The key works"
+
+
+def home_connection():
+    """Keep the Home Assistant token out of settings.json and tool arguments."""
+    return (os.getenv("GHOST_HOME_URL", "").strip(), os.getenv("GHOST_HOME_TOKEN", "").strip())
