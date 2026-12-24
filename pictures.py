@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 
+import secure
 import system
 
 API = "https://commons.wikimedia.org/w/api.php"
@@ -37,7 +38,7 @@ def _get(url, limit=LARGEST):
     if not url.startswith("https://"):
         raise ValueError("Only secure addresses")
     request = urllib.request.Request(url, headers={"User-Agent": AGENT})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=TIMEOUT, context=secure.context()) as response:
         data = response.read(limit + 1)
         kind = response.headers.get("Content-Type", "")
     if len(data) > limit:
