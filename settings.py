@@ -22,6 +22,8 @@ DEFAULTS = {
     "speed": 1.0,
     "remember": True,
     "blender": "",
+    "name": "Ghost",  # what Ghost answers to: "Hey Ghost", "Ghost, ..."
+    "awake": 60,      # seconds of quiet before Ghost stops listening without its name
 }
 # Every model here can use the computer; that is the reason for the list.
 MODELS = {
@@ -36,6 +38,7 @@ CHOICES = {
     "steps": (20, 40, 80),
     "talk": ("asked", "always", "never"),
     "speed": (0.8, 1.0, 1.3),
+    "awake": (20, 60, 180, 600),
 }
 SERVICE, ACCOUNT = "Ghost", "Claude API key"
 STORE = {"Windows": "Windows Credential Manager", "macOS": "your Keychain"}.get(system.OS, "your system's keyring")

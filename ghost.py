@@ -27,6 +27,9 @@ a Claude API key, which goes into the settings.
 import math
 import sys
 import threading
+import io
+import os
+import re
 import time
 import tkinter as tk
 import tkinter.font
@@ -37,7 +40,9 @@ from PIL import ImageTk
 import commands
 import control
 import settings
+import pictures
 import timers
+from watcher import Watcher
 import system
 from agent import Agent
 from control import Desktop, Stopped
@@ -45,6 +50,7 @@ from dock import ASKING, BODY, DIM, TEXT, Dock, button
 from panel import Panel
 from screen_draw import ScreenDraw
 from speech import Speaker
+import voice
 from voice import Listener, download, interpret
 
 
@@ -90,11 +96,20 @@ def spell_out(text, width=76, most=14):
     return "\n".join(lines)
 
 
+# Requests that may be about the last minute and a half of a film or video, not only the screen now.
+WATCHING = re.compile(
+    r"\bwhat (?:just )?happen|\bwhat(?:'s| is| was) (?:going on|happening)|\b(?:this|that|the last) scene"
+    r"|\bexplain (?:this|that|the scene|what)|\brecap\b|\bdid i miss|\bi missed|\bwhat did (?:he|she|they|it) (?:say|do|mean)"
+    r"|\bwhy did (?:he|she|they|it|that)|\bwho (?:is|was|are|were) (?:that|this|he|she|they|the (?:man|woman|guy|girl|boy|kid|person|people))\b|\bthe (?:plot|story) so far", re.I)
+
+
 class Task:
     """One request. Runs on its own thread; everything visible goes through app.q."""
 
     def __init__(self, app, request, monitor, command=None, spoken=False):
         self.app, self.request, self.command, self.spoken = app, request, command, spoken
+        self.read_out = False
+        self.card = False  # a card of pictures or links is up, so the closing note must not replace it
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
         self.window = app.user_window
@@ -132,6 +147,8 @@ class Task:
                     return self.post(self.app.finish, str(e)[:300])
             agent = Agent(self.app.make_client(), self.desktop, self)
             agent.design = self.app.design if self.earlier else None  # so that "make it taller" works
+            if WATCHING.search(self.request):  # "what just happened?" while watching a film together
+                agent.frames = self.app.watcher.recent()
             try:
                 note = agent.run(self.request, self.earlier)
             finally:
@@ -146,6 +163,8 @@ class Task:
 
     # -- what the agent can ask of the screen --
     def status(self, text):
+        if self.card:  # pictures or links are up: they stay until the user closes them
+            return
         self.post(self.app.show_status, text)
 
     def approve(self, question, detail=""):
@@ -163,6 +182,35 @@ class Task:
 
     def talk(self, on):
         self.app.talk = on
+
+    def show_pictures(self, thing):
+        """Find a few free pictures of `thing` and show them, with Save and Close."""
+        found = pictures.search(thing, self.desktop.check)
+        if not found:
+            return f"I couldn't find pictures of {thing}"
+        self.card = True
+        self.post(self.app.show_pictures, thing, found)
+        return f"Here's what {thing} looks like"
+
+    def show_links(self, title, items):
+        """Show web results to choose from. `items`: [{"title", "url", "note"}], http(s) only."""
+        items = [i for i in items if str(i.get("url", "")).startswith(("https://", "http://"))][:8]
+        if not items:
+            raise ValueError("No web addresses to show")
+        self.card = True
+        self.post(self.app.show_links, str(title)[:120] or "Is it one of these?", items)
+        return f"Showed {len(items)} result{'s' * (len(items) != 1)}"
+
+    def watch(self, on):
+        if on:
+            self.app.watch_monitor = control.active_monitor()
+            return self.app.watcher.start()
+        return self.app.watcher.end()
+
+    def read_aloud(self, text):
+        """Read it out loud now, asked for or not. "Stop" ends it."""
+        self.read_out = True  # so that the closing note does not cut it short
+        self.app.speaker.say(text, most=6000)
 
     def point(self, x, y, label, wait, seconds=8):
         """Point at a place on the screen. With `wait`, until the user clicks there; returns whether they did."""
@@ -213,7 +261,7 @@ class Ghost(ScreenDraw):
         self.dock = None
         self.monitor = control.active_monitor()
         self.user_window = None
-        self.awake_until = 0
+        self.awake_until = self.woken = self.shown_until = 0
         settings.load()
         self.speaker = Speaker(lambda: (settings.get("voice"), settings.get("speed")))
         self.talk = None  # out loud: True always, False never, None when asked out loud
@@ -233,6 +281,8 @@ class Ghost(ScreenDraw):
             lambda text, echo: self.q.put(("heard", (text, echo))), lambda *state: self.q.put(("ears", state)),
             lambda: self.speaker.speaking)
         self.use_settings()
+        self.watch_monitor = self.monitor
+        self.watcher = Watcher(self.watch_area, control.grab)
         timers.on_ring = lambda note: self.q.put(("call", lambda: self.ring(note)))
         self.root.after(7000, self.welcome)
 
@@ -303,12 +353,14 @@ class Ghost(ScreenDraw):
             return
         state = ("speaking" if echo else "confirming" if self.dock.kind == "question" and self.confirming
                  else "asking" if self.dock.kind == "question" else "busy" if self.task
-                 else "awake" if self.dock.kind == "listening" else "idle")
+                 else "awake" if self.awake() else "idle")
         kind, request = interpret(text, state) or (None, "")
         if kind == "stop":
             self.stop_task()
             if state == "awake":
                 self.dock.rest()
+        elif kind == "sleep":
+            self.fall_asleep(now=True)
         elif kind == "no":
             self.refuse()
         elif kind in ("yes", "change") and self.confirming:
@@ -316,8 +368,17 @@ class Ghost(ScreenDraw):
         elif kind == "wake":
             self.listen_now()
         elif kind == "ask" and self.get_ready():
-            self.turns = self.turns + 1 if state == "awake" else 0
+            if state == "awake":
+                self.turns += 1
+                self.keep_awake()
+            else:
+                self.called()  # "Hey Ghost, open Word" starts a conversation too
             self.submit(request, spoken=True)
+
+    def watch_area(self):
+        found = system.monitors()
+        _, x, y, w, h = found[min(self.watch_monitor, len(found) - 1)]
+        return x, y, x + w, y + h
 
     def ring(self, note):
         """A timer went off: shown for a minute and said out loud, unless Ghost was told to be quiet.
@@ -326,6 +387,7 @@ class Ghost(ScreenDraw):
             self.root.after(2000, lambda: self.ring(note))  # once the user is done with Ghost
             return
         self.flash(note, 60000)
+        self.prioritize()
         if self.talk is not False:
             self.speaker.say(note)
 
@@ -336,30 +398,61 @@ class Ghost(ScreenDraw):
             return True
         return False
 
+    # Without its name Ghost goes on listening for at most this many requests in a row, or this long
+    # since its name was last said, so that a television cannot keep the conversation going.
+    MOST_TURNS, LONGEST_AWAKE = 15, 15 * 60
+
+    def awake(self):
+        """Listening without its name: until the user has been quiet for a while (settings, "awake")."""
+        now = time.monotonic()
+        return (self.ears.running and now < self.awake_until and self.turns < self.MOST_TURNS
+                and now - self.woken < self.LONGEST_AWAKE)
+
+    def called(self):
+        """The user said Ghost's name: a new conversation."""
+        self.woken, self.turns = time.monotonic(), 0
+        self.keep_awake()
+
+    def keep_awake(self):
+        self.awake_until = time.monotonic() + settings.get("awake")
+
     def go_on(self, finished):
-        """After a spoken answer the user can just go on talking, a few times in a row.
+        """After a spoken answer the user can just go on talking, until they are quiet for a while."""
+        if finished and self.awake() and not self.task and self.dock.kind in ("note", "rest"):
+            self.keep_awake()
+            self.listen_now("Anything else?", show=3)
 
-        Not for ever: otherwise a television could keep the conversation going."""
-        if (finished and self.ears.running and not self.task and self.turns < 5
-                and self.dock.kind in ("note", "rest")):
-            self.listen_now("Anything else?", 7)
-
-    def listen_now(self, text="I'm listening...", seconds=8):
-        """Heard just "Hey Ghost": whatever is said next is the request."""
+    def listen_now(self, text="I'm listening...", show=6):
+        """Heard its name: whatever is said next is a request, and the next ones too while the user goes on."""
         if not self.get_ready():
             return
+        called = text == "I'm listening..."
+        if called:
+            self.called()
         self.dock.show("listening", lambda f: self.label(f, text, 12).pack(
             padx=(0, self.dock.px(120))))
-        self.awake_until = time.monotonic() + seconds
+        if called:
+            self.prioritize()  # the user just called Ghost; "Anything else?" may stay out of the way
+        self.shown_until = time.monotonic() + show
         self.fall_asleep()
 
-    def fall_asleep(self):
+    def fall_asleep(self, now=False):
+        """The listening card goes after a few seconds; listening itself only once the user is quiet."""
+        if now:
+            self.awake_until = 0
+            if not self.task:
+                self.flash(f'Okay. Say "{settings.get("name")}" when you need me', 2500)
+            return
         if self.dock.kind != "listening":
             return
-        if time.monotonic() > self.awake_until and not self.ears.hearing:
+        if time.monotonic() > self.shown_until and not self.ears.hearing:
             self.dock.rest()
         else:
             self.root.after(200, self.fall_asleep)
+
+    def prioritize(self):
+        """Something the user has to see: the dock shows even where it would otherwise keep out of the way."""
+        getattr(self.dock, "prioritize", lambda: None)()
 
     def stop_task(self):
         self.speaker.quiet()
@@ -385,9 +478,78 @@ class Ghost(ScreenDraw):
         if self.task:
             self.past.append((time.monotonic(), self.task.request[:500], note[:500]))
         task, self.task = self.task, None
-        self.flash(note, max(least, len(note) * 70))
-        if task:
-            self.say(task, note, lambda finished: self.q.put(("call", lambda: self.go_on(finished))))
+        if not (task and task.card):  # pictures or links stay up until the user closes them
+            self.flash(note, max(least, len(note) * 70))
+        spoken = bool(task and task.read_out)
+        if task and not task.read_out:
+            spoken = self.say(task, note, lambda finished: self.q.put(("call", lambda: self.go_on(finished))))
+        if task and task.spoken:
+            self.keep_awake()  # the quiet only counts from the answer on
+        if not spoken:
+            self.prioritize()  # the only answer is on the screen
+
+    # ---- pictures and links ----
+    def show_pictures(self, thing, found, size=150):
+        """A small gallery. Each picture can be saved to Pictures, Ghost; Close forgets them all."""
+        from PIL import Image
+
+        def save(picture, button_label):
+            try:
+                path = pictures.save(picture, thing)
+            except OSError as e:
+                button_label.configure(text=f"Couldn't save: {e.strerror}")
+                return
+            button_label.configure(text="Saved \u2713 " + os.path.basename(path), fg=DIM, cursor="")
+            button_label.unbind("<Button-1>")
+
+        def build(f):
+            self.label(f, f"What {thing} looks like", 9, DIM, bold=True).pack(anchor="w")
+            grid = tk.Frame(f, bg=BODY)
+            grid.pack(pady=(6, 8))
+            px = self.dock.px(size)
+            for n, picture in enumerate(found):
+                cell = tk.Frame(grid, bg=BODY)
+                cell.grid(row=n // 3, column=n % 3, padx=4, pady=4)
+                image = Image.open(io.BytesIO(picture["data"]))
+                image.thumbnail((px, px))
+                photo = ImageTk.PhotoImage(image, master=cell)
+                shown = tk.Label(cell, image=photo, bg=BODY, bd=0, cursor="hand2")
+                shown.image = photo
+                shown.pack()
+                if picture.get("page"):
+                    shown.bind("<Button-1>", lambda e, url=picture["page"]: control.open_target(url))
+                link = tk.Label(cell, text="Save", bg=BODY, fg="#6ef0ff", font=system.font(9, True), cursor="hand2")
+                link.pack()
+                link.bind("<Button-1>", lambda e, p=picture, l=link: save(p, l))
+                tk.Label(cell, text=picture.get("credit", "")[:28], bg=BODY, fg=DIM, font=system.font(7)).pack()
+            row = tk.Frame(f, bg=BODY)
+            row.pack(anchor="e")
+            button(row, "Close", None, self.dock.rest, self.dock.s).pack()
+        self.dock.show("pictures", build, clickable=True)
+
+    def show_links(self, title, items):
+        """Results to choose from: clicking one opens it in the browser."""
+        from urllib.parse import urlsplit
+
+        def build(f):
+            self.label(f, title, 12).pack(anchor="w", pady=(0, 8))
+            for item in items:
+                host = (urlsplit(item["url"]).hostname or "").removeprefix("www.")
+                row = tk.Frame(f, bg="#20222d", cursor="hand2")
+                row.pack(fill="x", pady=2)
+                name = tk.Label(row, text=str(item.get("title") or host)[:90], bg="#20222d", fg=TEXT, anchor="w",
+                                font=system.font(10, True), justify="left", wraplength=self.dock.px(440))
+                name.pack(fill="x", padx=8, pady=(5, 0))
+                small = " \u00b7 ".join(x for x in (host, str(item.get("note", ""))[:120]) if x)
+                where = tk.Label(row, text=small, bg="#20222d", fg=DIM, anchor="w", font=system.font(8),
+                                 justify="left", wraplength=self.dock.px(440))
+                where.pack(fill="x", padx=8, pady=(0, 5))
+                for widget in (row, name, where):  # the real site is always shown, so a link cannot pose as another
+                    widget.bind("<Button-1>", lambda e, url=item["url"]: (control.open_target(url), self.dock.rest()))
+            bottom = tk.Frame(f, bg=BODY)
+            bottom.pack(anchor="e", pady=(8, 0))
+            button(bottom, "None of these", None, self.dock.rest, self.dock.s).pack()
+        self.dock.show("links", build, clickable=True)
 
     # ---- pointing ----
     def start_pointing(self, x, y, label, seconds, answer=None):
@@ -446,6 +608,7 @@ class Ghost(ScreenDraw):
                 target["answer"](clicked)
 
     def quit(self):
+        self.watcher.end()
         self.speaker.quiet()
         self.ears.close()
         if self.task:
@@ -640,6 +803,7 @@ class Ghost(ScreenDraw):
 
     def use_settings(self, changed=("mic", "talk")):
         """Bring what is already running in line with these settings. The others are looked up when needed."""
+        voice.set_name(settings.get("name"))
         if "talk" in changed:
             self.talk = {"always": True, "never": False}.get(settings.get("talk"))
         # Only when it was about the microphone: it may be off for now with the shortcut.
@@ -665,6 +829,7 @@ class Ghost(ScreenDraw):
                 self.label(f, f"\u201c{text}\u201d", 12).pack(anchor="w")
                 self.label(f, f'Say "stop" or press {system.CHORD}+X to cancel', 9, DIM).pack(anchor="w")
             self.dock.show("heard", build)
+            self.prioritize()  # a misheard request must be seen in time to stop it
         else:
             self.show_status("On it" if command else "Thinking")
         task = self.task

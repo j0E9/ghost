@@ -3,6 +3,8 @@
 Run: .\\.venv\\Scripts\\python.exe -m unittest
 """
 
+import io
+import json
 import threading
 import unittest
 from types import SimpleNamespace as NS
@@ -12,7 +14,14 @@ import agent
 import commands
 import control
 import system
+import files
+import notes
+import pictures
+import routines
+import tempfile
 import timers
+import watcher
+import os
 from control import Desktop, Stopped
 from voice import Segmenter, interpret
 
@@ -299,6 +308,8 @@ class TimerTest(unittest.TestCase):
             ("set a 3 minute timer for tea", ("add", (180, "tea"))),
             ("Remind me in 10 minutes to take the tea out", ("add", (600, "take the tea out"))),
             ("remind me to call mum in half an hour", ("add", (1800, "call mum"))),
+            ("remind me inspect the tea in 4 minutes", ("add", (240, "inspect the tea"))),
+            ("remind me in 5 minutes", ("add", (300, ""))),
             ("set a timer for two and a half minutes", ("add", (150, ""))),
             ("timer for an hour and a half", ("add", (5400, ""))),
             ("set a timer for 1 minute 30 seconds", ("add", (90, ""))),
@@ -323,6 +334,15 @@ class TimerTest(unittest.TestCase):
         self.assertEqual(notes, ["Reminder: Take the tea out"])
         self.assertEqual(timers.left(), "No timers are running")
 
+    def test_cancelling_by_voice(self):
+        # Idle, it is a request; busy or talking, "cancel" stops Ghost and leaves the timers alone.
+        for text in ["Hey Ghost, cancel the timer.", "Hey Ghost, stop the timer"]:
+            kind, request = interpret(text, "idle")
+            self.assertEqual((kind, commands.parse(request, spoken=True).arg), ("ask", ("cancel", None)))
+            self.assertEqual(interpret(text, "busy"), ("stop", ""))
+        self.assertEqual(commands.parse(interpret("cancel my timers", "awake")[1], spoken=True).arg,
+                         ("cancel", None))
+
     def test_list_and_cancel(self):
         with mock.patch.object(timers, "on_ring") as ring:
             commands.run(commands.parse("set a timer for 5 minutes"), mock.Mock(), mock.Mock())
@@ -332,6 +352,355 @@ class TimerTest(unittest.TestCase):
                              "Cancelled 2 timers")
             self.assertEqual(timers.left(), "No timers are running")
         ring.assert_not_called()
+
+
+class NotesAndRoutinesTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for patch in (mock.patch.object(notes, "folder", folder.name),
+                      mock.patch.object(routines, "file", os.path.join(folder.name, "routines.json")),
+                      mock.patch.object(control, "open_target", return_value="Opened"),
+                      mock.patch.object(commands, "open_app", return_value="Opened Notepad")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.ui, self.desktop = mock.Mock(), mock.Mock()
+
+    def say(self, text):
+        command = commands.parse(text, spoken=True)
+        return command and commands.run(command, self.desktop, self.ui)
+
+    def test_notes_and_lists(self):
+        self.assertEqual(self.say("Take a note that the Plumber comes at 3."), "Added to your notes")
+        self.assertEqual(self.say("Add Milk to my shopping list"), "Added Milk to your shopping list")
+        self.say("put eggs on the shopping list")
+        self.assertEqual(self.say("What's on my shopping list?"), "In your shopping list: Milk; eggs")
+        self.assertEqual(self.say("read my notes"), "In your notes: the Plumber comes at 3")
+        self.assertEqual(self.say("remove milk from my shopping list"), "Removed milk from your shopping list")
+        self.assertEqual(self.say("remove tea from my shopping list"), "I couldn't find tea in your shopping list")
+        self.ui.approve.return_value = False
+        with self.assertRaises(PermissionError):
+            self.say("clear my shopping list")
+        self.ui.approve.return_value = True
+        self.assertEqual(self.say("clear my shopping list"), "Cleared your shopping list")
+        self.assertEqual(notes.items("shopping"), [])
+        self.assertIsNone(commands.parse("put this on the list"))
+
+    def test_routines(self):
+        self.assertIn('when you say "good morning"', self.say(
+            "When I say good morning, open Notepad, then flip a coin and then read my notes"))
+        self.assertEqual(routines.steps("good morning"), ["open Notepad", "flip a coin", "read my notes"])
+        self.assertTrue(self.say("Good morning!").startswith("Opened Notepad. "))
+        self.assertIn("good morning", self.say("what are my routines"))
+        self.assertIn("already means", self.say("when I say open Notepad, flip a coin"))
+        self.assertIn("can't do", self.say("when I say tea time, set a timer for 4 minutes, then make me tea"))
+        self.say("When I say greeting, type Hello World")
+        self.say("when I say sign off, tell me the time, then type Best, Sam Jones")
+        self.assertEqual(routines.steps("greeting"), ["type Hello World"])
+        self.assertEqual(routines.steps("sign off"), ["tell me the time", "type Best, Sam Jones"])
+        self.say("When I say hi, flip a coin, then type Hello, World")
+        self.assertEqual(routines.steps("hi"), ["flip a coin", "type Hello, World"])
+        self.assertEqual(notes.original("Hi, Bob and Ann", "hi bob and ann", 3, 14), "Bob and Ann")
+        self.assertEqual(self.say("forget good morning"), 'Forgot "good morning"')
+        self.assertIsNone(commands.parse("good morning"))
+
+    def test_chance_and_battery(self):
+        self.assertIn(self.say("flip a coin"), ("Heads", "Tails"))
+        self.assertTrue(1 <= int(self.say("pick a number between 10 and 1")) <= 10)
+        self.assertRegex(self.say("roll two dice"), r"^You rolled \d, \d: \d+$")
+        with mock.patch.object(commands.psutil, "sensors_battery", return_value=None):
+            self.assertEqual(self.say("how much battery is left?"), "This computer has no battery")
+        battery = NS(percent=41.6, power_plugged=False, secsleft=5400)
+        with mock.patch.object(commands.psutil, "sensors_battery", return_value=battery):
+            self.assertEqual(self.say("what's my battery level"), "Battery at 42%, on battery, about 1 hour 30 minutes left")
+
+
+class FindAndReadTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = folder.name
+        os.mkdir(os.path.join(self.home, "Matrix extras.mkv"))  # a folder, never opened as a film
+        for name in ("The.Matrix.1999.mkv", "matrix notes.txt", "Budget 2026.xlsx", "Paris beach.jpg"):
+            with open(os.path.join(self.home, name), "w", encoding="utf-8") as f:
+                f.write("Hello from the notes")
+        for patch in (mock.patch.object(files, "HOME", self.home),
+                      mock.patch.object(system, "user_folders", return_value={}),
+                      mock.patch.object(system, "open_path")):
+            self.opened = patch.start()
+            self.addCleanup(patch.stop)
+        self.ui, self.desktop = mock.Mock(), mock.Mock()
+
+    def say(self, text):
+        return commands.run(commands.parse(text, spoken=True), self.desktop, self.ui)
+
+    def test_find_and_open(self):
+        self.assertIn("Found 1: ", self.say("find the matrix movie"))
+        self.assertIn("Budget 2026.xlsx", self.say("where is my budget file?"))
+        self.assertIn("Paris beach.jpg", self.say("find my photos from Paris"))
+        self.assertEqual(self.say("find my file called taxes"), "I couldn't find a file called taxes")
+        self.assertTrue(self.say("open the movie The Matrix").startswith("Opened "))
+        self.opened.assert_called_once_with(os.path.join(self.home, "The.Matrix.1999.mkv"))
+        with self.assertRaises(commands.NotMine):  # Claude may find it online
+            self.say("play the movie Inception")
+        for text in ("open the file I saved yesterday in Word", "find my files", "find the cheapest flight"):
+            self.assertIsNone(commands.parse(text), text)
+
+    def test_read_out_loud(self):
+        self.assertTrue(self.say("read the file matrix notes out loud").startswith("Reading "))
+        self.ui.read_aloud.assert_called_once_with("Hello from the notes")
+        self.assertEqual(commands.parse("read my screen out loud").name, "aloud_screen")
+        self.assertEqual(commands.parse("read this to me").name, "aloud_window")
+
+
+class MusicTest(unittest.TestCase):
+    def test_music_is_wired_in(self):
+        with mock.patch.object(commands.music, "parse", return_value="queen") as parse, \
+                mock.patch.object(commands.music, "run", return_value="Playing 12 songs by Queen") as run:
+            command = commands.parse("Play Queen.", spoken=True)
+            self.assertEqual(command[:2], ("music", "queen"))
+            self.assertIn("music", commands.HARMLESS)
+            desktop = mock.Mock()
+            self.assertEqual(commands.run(command, desktop, mock.Mock()), "Playing 12 songs by Queen")
+            parse.assert_called_with("play queen")
+            run.assert_called_once_with("queen", commands.KINDS["song"], desktop.check)
+            run.return_value = None
+            with self.assertRaises(commands.NotMine):  # Claude can find it online
+                commands.run(command, desktop, mock.Mock())
+
+    def test_other_requests_pass_by(self):
+        with mock.patch.object(commands.music, "parse", return_value=None):
+            self.assertEqual(commands.parse("play the song Bohemian Rhapsody").arg, ("open", "song", "bohemian rhapsody"))
+            self.assertEqual(commands.parse("pause").name, "media")
+
+
+class WatchTest(unittest.TestCase):
+    def test_phrases(self):
+        for text, on in [("Watch with me", True), ("watch this movie with me", True), ("start watching", True),
+                         ("Stop watching.", False), ("you can stop watching the film", False)]:
+            with self.subTest(text=text):
+                self.assertEqual(commands.parse(text, spoken=True)[:3], ("watch", on, True))
+        ui = mock.Mock()
+        commands.run(commands.parse("watch with me"), mock.Mock(), ui)
+        ui.watch.assert_called_once_with(True)
+
+    def test_keeps_only_the_last_minute_and_a_half(self):
+        from PIL import Image
+        w = watcher.Watcher(lambda: (0, 0, 10, 10), None)
+        for t in range(0, 200, 3):
+            w.keep(Image.new("RGB", (1920, 1080)), when=t)
+        frames = w.recent(now=200)
+        self.assertEqual(len(frames), watcher.KEEP // watcher.EVERY)
+        self.assertEqual([ago for ago, _ in frames], sorted((ago for ago, _ in frames), reverse=True))
+        self.assertLessEqual(frames[0][0], watcher.KEEP)
+        self.assertEqual(frames[-1][1]["source"]["media_type"], "image/jpeg")
+        self.assertEqual(w.end(), "I wasn't watching")
+        self.assertEqual(w.recent(), [])
+
+    def test_a_late_picture_is_not_kept_after_stopping(self):
+        from PIL import Image
+        release, grabbing = threading.Event(), threading.Event()
+
+        def slow_grab(box):
+            grabbing.set()
+            release.wait(2)
+            return Image.new("RGB", (100, 50))
+        w = watcher.Watcher(lambda: (0, 0, 10, 10), slow_grab)
+        w.start()
+        self.assertTrue(grabbing.wait(2))
+        old = w.thread
+        w.end()
+        w.grab = lambda box: threading.Event().wait(5)  # watching again, with no new picture yet
+        w.start()
+        release.set()  # the picture taken before stopping arrives now
+        old.join(2)
+        self.assertEqual(w.recent(), [])
+        w.end()
+
+    def test_watching_runs_and_forgets(self):
+        from PIL import Image
+        grabbed = threading.Event()
+        w = watcher.Watcher(lambda: (0, 0, 10, 10), lambda box: grabbed.set() or Image.new("RGB", (100, 50)))
+        self.assertTrue(w.start().startswith("Watching with you"))
+        self.assertTrue(grabbed.wait(2))
+        self.assertTrue(w.on)
+        for _ in range(100):  # the picture is kept a moment after it is taken
+            if w.recent():
+                break
+            threading.Event().wait(0.02)
+        self.assertEqual(len(w.recent()), 1)
+        self.assertEqual(w.end(), "Stopped watching, and forgot what I saw")
+        self.assertFalse(w.on)
+        self.assertEqual(w.recent(), [])
+
+    def test_only_questions_about_the_film_get_the_frames(self):
+        import ghost
+        for text in ("what just happened?", "explain this scene", "who is the man in the hat?", "I missed that"):
+            self.assertTrue(ghost.WATCHING.search(text), text)
+        for text in ("what's going on?", "why did she leave?", "recap the last minute", "who was that?"):
+            self.assertTrue(ghost.WATCHING.search(text), text)
+        for text in ("open Notepad and write a list", "turn on dark mode", "show me how to change my wallpaper",
+                     "find a video about cooking", "just open my email", "what is the weather",
+                     "who is the president of France", "make a movie poster"):
+            self.assertFalse(ghost.WATCHING.search(text), text)
+
+
+class NaturalWakeTest(unittest.TestCase):
+    def tearDown(self):
+        import voice
+        voice.set_name()
+
+    def test_called_by_name_in_many_ways(self):
+        for text, expected in {
+            "Ghost, open Notepad": ("ask", "open Notepad"), "OK Ghost what time is it": ("ask", "what time is it"),
+            "Yo Ghost!": ("wake", ""), "Ghost?": ("wake", ""), "Open Notepad, Ghost.": ("ask", "Open Notepad"),
+            "Excuse me Ghost, scroll down": ("ask", "scroll down"),
+            "Ghost stories are scary": None, "I saw a ghost, honestly": None, "open notepad ghost": None,
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(interpret(text, "idle"), expected)
+
+    def test_a_name_of_the_users_choosing(self):
+        import voice
+        voice.set_name("Jarvis")
+        self.assertEqual(interpret("Jarvis, open Notepad", "idle"), ("ask", "open Notepad"))
+        self.assertEqual(interpret("thanks, Jarvis", "idle"), ("ask", "thanks"))
+        self.assertIsNone(interpret("Hey Ghost, open Notepad", "idle"))
+
+    def test_done_for_now(self):
+        for text in ("That's all.", "thanks, that's all", "Go to sleep", "Bye!", "never mind", "No thanks", "thank you"):
+            self.assertEqual(interpret(text, "awake"), ("sleep", ""), text)
+        self.assertEqual(interpret("open Word", "awake"), ("ask", "open Word"))
+        self.assertIsNone(interpret("that's all", "idle"))
+
+    def app(self):
+        import ghost
+        app = mock.Mock(turns=0, woken=0.0, awake_until=0.0, MOST_TURNS=15, LONGEST_AWAKE=900, task=None)
+        app.ears.running = True
+        for name in ("awake", "keep_awake", "called"):
+            setattr(app, name, getattr(ghost.Ghost, name).__get__(app))
+        return ghost, app
+
+    def test_stays_awake_until_quiet(self):
+        ghost, app = self.app()
+        with mock.patch.object(ghost.settings, "get", return_value=60), mock.patch.object(ghost.time, "monotonic") as now:
+            now.return_value = 100000.0  # a computer that has been on for a long time
+            app.called()
+            self.assertTrue(app.awake())
+            now.return_value += 59
+            self.assertTrue(app.awake())
+            now.return_value += 2
+            self.assertFalse(app.awake())  # a minute of quiet
+            app.keep_awake()
+            app.turns = 15
+            self.assertFalse(app.awake())  # never for ever, whatever is heard
+            app.turns, now.return_value = 0, 100000.0 + 901
+            app.keep_awake()
+            self.assertFalse(app.awake())
+
+    def test_hey_ghost_with_a_request_starts_a_conversation(self):
+        ghost, app = self.app()
+        app.dock.kind = "rest"
+        with mock.patch.object(ghost.settings, "get", return_value=60), \
+                mock.patch.object(ghost.time, "monotonic", return_value=100000.0):
+            ghost.Ghost.on_heard(app, "Hey Ghost, open Notepad")
+            app.submit.assert_called_once_with("open Notepad", spoken=True)
+            self.assertTrue(app.awake())
+            ghost.Ghost.on_heard(app, "and scroll down")  # no name needed now
+            app.submit.assert_called_with("and scroll down", spoken=True)
+            self.assertEqual(app.turns, 1)
+
+    def test_what_was_heard_is_always_shown(self):
+        ghost, app = self.app()
+        with mock.patch.object(ghost, "Task"), mock.patch.object(ghost.system, "cannot_control", return_value=None):
+            ghost.Ghost.submit(app, "open Notepad", spoken=True)
+        app.dock.show.assert_called_once()
+        self.assertEqual(app.dock.show.call_args.args[0], "heard")
+        app.prioritize.assert_called_once()
+
+    def test_only_a_call_by_name_pushes_the_dock_forward(self):
+        ghost, app = self.app()
+        app.get_ready.return_value = True
+        with mock.patch.object(ghost.settings, "get", return_value=60):
+            ghost.Ghost.listen_now(app)
+            app.prioritize.assert_called_once()
+            ghost.Ghost.listen_now(app, "Anything else?", show=3)
+            app.prioritize.assert_called_once()
+
+
+class PicturesAndLinksTest(unittest.TestCase):
+    def test_phrases(self):
+        for text, thing in [("What does a pangolin look like?", "pangolin"), ("show me pictures of the Eiffel Tower", "eiffel tower"),
+                            ("find me a photo of a red panda", "red panda")]:
+            self.assertEqual(commands.parse(text, spoken=True)[:2], ("pictures", thing), text)
+        self.assertIsNone(pictures.parse("what does this look like"))  # the screen: for Claude
+        self.assertEqual(commands.parse("show me pictures of my holiday").name, "find")  # files on this PC
+        for text in ("find a video about cooking", "find me a video of cats", "play a song about love"):
+            self.assertIsNone(commands.parse(text), text)  # Claude searches the web
+        self.assertEqual(commands.parse("find my holiday video").arg, ("find", "video", "holiday"))
+
+    def test_search_keeps_only_real_pictures(self):
+        answer = {"query": {"pages": {
+            "1": {"index": 2, "title": "File:Pangolin b.jpg", "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://u/b",
+                  "descriptionurl": "https://c/b", "extmetadata": {"Artist": {"value": "<a>Ann</a>"},
+                                                                  "LicenseShortName": {"value": "CC BY 4.0"}}}]},
+            "2": {"index": 1, "title": "File:Pangolin a.png", "imageinfo": [{"mime": "image/png", "thumburl": "https://u/a"}]},
+            "3": {"index": 3, "title": "File:Clip.ogv", "imageinfo": [{"mime": "video/ogg", "thumburl": "https://u/c"}]}}}}
+
+        def get(url, limit=0):
+            return (json.dumps(answer).encode(), "application/json") if "api.php" in url else (b"img", "image/jpeg")
+        with mock.patch.object(pictures, "_get", get):
+            found = pictures.search("pangolin")
+        self.assertEqual([p["title"] for p in found], ["Pangolin a", "Pangolin b"])
+        self.assertEqual(found[1]["credit"], "Ann, CC BY 4.0")
+        with mock.patch.object(pictures, "_get", return_value=(b'{"error": {}}', "")), \
+                mock.patch.object(pictures.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                pictures.search("pangolin")
+        with self.assertRaises(ValueError):
+            pictures._get("http://example.com/x")
+
+    def test_saving_never_overwrites(self):
+        from PIL import Image
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        data = io.BytesIO()
+        Image.new("RGB", (4, 4), "red").save(data, "PNG")
+        picture = {"title": "Pangolin", "credit": "Ann, CC BY 4.0", "page": "https://c/b", "data": data.getvalue()}
+        with mock.patch.object(pictures.system, "pictures_folder", return_value=folder.name):
+            os.makedirs(os.path.join(folder.name, "Ghost"))
+            leftover = os.path.join(folder.name, "Ghost", "pangolin 1 - credit.txt")
+            with open(leftover, "w") as f:
+                f.write("keep me")
+            first, second = pictures.save(picture, "pangolin"), pictures.save(picture, "pangolin")
+        self.assertEqual([os.path.basename(first), os.path.basename(second)], ["pangolin 2.jpg", "pangolin 3.jpg"])
+        with open(leftover) as f:
+            self.assertEqual(f.read(), "keep me")
+        with open(second[:-4] + " - credit.txt", encoding="utf-8") as f:
+            self.assertIn("CC BY 4.0", f.read())
+
+    def test_cards_stay_until_closed(self):
+        import ghost
+        task = mock.Mock(card=False)
+        task.desktop.check = lambda: None
+        with mock.patch.object(ghost.pictures, "search", return_value=[{"data": b""}]):
+            self.assertEqual(ghost.Task.show_pictures(task, "pangolin"), "Here's what pangolin looks like")
+        self.assertTrue(task.card)
+        task.post.assert_called_once()
+        task = mock.Mock(card=False)
+        note = ghost.Task.show_links(task, "Is it one of these?", [
+            {"title": "A", "url": "https://youtube.com/watch?v=1"}, {"title": "B", "url": "javascript:alert(1)"},
+            {"title": "C", "url": "file:///C:/x"}])
+        self.assertEqual(note, "Showed 1 result")
+        self.assertEqual(task.post.call_args.args[2], [{"title": "A", "url": "https://youtube.com/watch?v=1"}])
+        with self.assertRaises(ValueError):
+            ghost.Task.show_links(mock.Mock(), "x", [{"url": "ftp://x"}])
+        task = mock.Mock(card=True)
+        ghost.Task.status(task, "Thinking")
+        task.post.assert_not_called()  # no status over an open card
+        app = mock.Mock(task=mock.Mock(card=True, read_out=False, spoken=False, request="r"), past=[])
+        ghost.Ghost.finish(app, "Here's what pangolin looks like")
+        app.flash.assert_not_called()  # the gallery stays up
 
 
 class VoiceTest(unittest.TestCase):
