@@ -37,6 +37,7 @@ from PIL import ImageTk
 import commands
 import control
 import settings
+import timers
 import system
 from agent import Agent
 from control import Desktop, Stopped
@@ -232,6 +233,7 @@ class Ghost(ScreenDraw):
             lambda text, echo: self.q.put(("heard", (text, echo))), lambda *state: self.q.put(("ears", state)),
             lambda: self.speaker.speaking)
         self.use_settings()
+        timers.on_ring = lambda note: self.q.put(("call", lambda: self.ring(note)))
         self.root.after(7000, self.welcome)
 
     def welcome(self):
@@ -316,6 +318,16 @@ class Ghost(ScreenDraw):
         elif kind == "ask" and self.get_ready():
             self.turns = self.turns + 1 if state == "awake" else 0
             self.submit(request, spoken=True)
+
+    def ring(self, note):
+        """A timer went off: shown for a minute and said out loud, unless Ghost was told to be quiet.
+        It waits while Ghost is busy or asking something, so as not to get in the way."""
+        if self.task or self.dock.kind in ("question", "prompt", "settings", "listening"):
+            self.root.after(2000, lambda: self.ring(note))  # once the user is done with Ghost
+            return
+        self.flash(note, 60000)
+        if self.talk is not False:
+            self.speaker.say(note)
 
     def say(self, task, text, then=None):
         """Say it out loud if the user talks to Ghost, or always wants to hear it."""
