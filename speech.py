@@ -39,13 +39,14 @@ class Speaker:
         """Could the microphone be hearing Ghost itself?"""
         return self.talking > 0 or time.monotonic() - self.ended < ECHO
 
-    def say(self, text, then=None):
-        """Speak without waiting, instead of anything being said now. `then(finished)` follows on that thread."""
+    def say(self, text, then=None, most=700):
+        """Speak without waiting, instead of anything being said now. `then(finished)` follows on that thread.
+        Up to `most` characters; reading a page out loud on request can be longer."""
         self.quiet()
         stop = self.stop = threading.Event()
         with self.lock:
             self.talking += 1
-        threading.Thread(target=self._run, args=(aloud(text), stop, then), daemon=True).start()
+        threading.Thread(target=self._run, args=(aloud(text, most), stop, then), daemon=True).start()
 
     def quiet(self):
         self.stop.set()

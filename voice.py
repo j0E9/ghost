@@ -1,5 +1,5 @@
 """
-voice.py - Ghost's ears: always listening for "Hey Ghost".
+voice.py - Ghost's ears: always listening for its name ("Hey Ghost", "Ghost, ...", "..., Ghost").
 
 Everything here runs on this PC. Sound is kept in memory only until it has been
 turned into text, nothing is saved, and text without the wake phrase is dropped.
@@ -37,8 +37,28 @@ def downloaded():
         return False
 
 
-# Includes the ways Whisper tends to mishear it.
-WAKE = re.compile(r"\b(?:hey|hay|hi|hello|ok|okay)\b[\s,.!-]*\b(?:ghosts?|gost|goast)\b[\s,.!?:;-]*", re.I)
+GREETING = r"(?:hey|hay|hi|hello|ok|okay|yo|oi|listen|excuse me|sorry)"
+# The ways Whisper tends to mishear "Ghost".
+HEARD_AS = {"ghost": ("ghost", "ghosts", "gost", "goast", "ghosty")}
+WAKE = END = None
+
+
+def set_name(name="Ghost"):
+    """Ghost answers to its name, said the way people call someone: "Hey Ghost, ...", "Ghost, ...",
+    "OK Ghost", or "..., Ghost." at the end. A name of the user's own choosing works too."""
+    global WAKE, END
+    words = [w for w in re.findall(r"[\w']+", name.lower()) if w] or ["ghost"]
+    forms = HEARD_AS.get(" ".join(words), (r"\s+".join(map(re.escape, words)),))
+    called = r"\b(?:" + "|".join(forms) + r")\b"
+    WAKE = re.compile(rf"\b{GREETING}\b[\s,.!-]*{called}[\s,.!?:;-]*"  # "hey Ghost" anywhere
+                      rf"|^\W*{called}(?:[,.!?:;]+\s*|\s*$)", re.I)  # "Ghost, ..." at the start
+    END = re.compile(rf",\s*{called}\W*$", re.I)  # "open Notepad, Ghost."
+
+
+set_name()
+SLEEP = re.compile(r"(?:(?:ok(?:ay)?|thanks?|thank you|cheers)[\s,.!]*)?(?:that'?s (?:all|it|everything)(?: for now)?|go to sleep"
+                   r"|(?:good)?bye|see you|i'?m done|we'?re done|nothing(?: else)?|never ?mind|no,? thanks?|you can sleep"
+                   r"|(?:ok(?:ay)?|thanks?|thank you|cheers)(?: ghost)?)", re.I)
 STOP = re.compile(r"\b(?:stop|cancel|abort)\b", re.I)
 YES = re.compile(r"^\W*(?:yes|yeah|yep|yup|correct|perfect|that's it|that is it|looks (?:good|great|right)|export it)\b", re.I)
 NO = re.compile(r"^\W*(?:no|nope|don'?t|do not)\b", re.I)
@@ -46,7 +66,7 @@ NO = re.compile(r"^\W*(?:no|nope|don'?t|do not)\b", re.I)
 
 def interpret(text, state):
     """What an utterance means to Ghost: ("ask", request), ("wake", ""), ("stop", ""),
-    ("no", "") or None. `state` is idle, awake, busy, asking (an approval), confirming (a design)
+    ("no", ""), ("sleep", "") when the user is done for now, or None. `state` is idle, awake, busy, asking (an approval), confirming (a design)
     or speaking (the microphone may be hearing Ghost itself). Confirming a design also gives
     ("yes", "") and ("change", what to change)."""
     text = text.strip()
@@ -54,6 +74,8 @@ def interpret(text, state):
     for found in WAKE.finditer(text):
         pass  # the last one counts: "... hey Ghost, no wait, hey Ghost, open Word"
     said = text[found.end():].strip() if found else text
+    if not found and (end := END.search(text)):
+        found, said = end, text[:end.start()].strip()
     short = len(re.findall(r"[\w']+", said)) <= 4
     if state == "confirming":  # nothing can go wrong here, so a spoken yes is fine
         if short and STOP.search(said):
@@ -79,6 +101,8 @@ def interpret(text, state):
         return ("wake", "") if found else None
     if short and STOP.fullmatch(said.strip(" .,!?")):
         return "stop", ""
+    if state == "awake" and SLEEP.fullmatch(said.strip(" .,!?")):
+        return "sleep", ""
     return "ask", said
 
 

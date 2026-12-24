@@ -49,22 +49,20 @@ def parse(low):
     if re.fullmatch(r"(?:how (?:long|much time) is left|how long left|what(?:'s| is) left)(?: on (?:the |my )?timers?)?"
                     r"|(?:what|which|list|show)(?: are)? (?:my |the )?(?:timers|reminders)(?: do i have)?", low):
         return "list", None
-    found = (re.fullmatch(rf"(?:set |start )?(?:a |an )?(?:timer|alarm) (?:for |of )?({DURATION})", low)
-             or re.fullmatch(rf"(?:set |start )(?:a |an )?({DURATION}) (?:timer|alarm)", low)
-             or re.fullmatch(rf"(?:set |start )?(?:a |an )?({DURATION}) (?:timer|alarm) (?:for|to) (.+)", low)
-             or re.fullmatch(rf"(?:set |start )?(?:a |an )?(?:timer|alarm) (?:for |of )?({DURATION}) (?:for|to) (.+)", low)
-             or re.fullmatch(rf"remind me in ({DURATION})", low)
-             or re.fullmatch(rf"remind me in ({DURATION}) (?:to |about |that )?(.+)", low)
-             or re.fullmatch(rf"remind me (?:to |about |that )?(.+?) in ({DURATION})", low))
+    when, what = rf"(?P<when>{DURATION})", r"(?P<what>.+?)"
+    found = (re.fullmatch(rf"(?:set |start )?(?:a |an )?(?:timer|alarm) (?:for |of )?{when}", low)
+             or re.fullmatch(rf"(?:set |start )(?:a |an )?{when} (?:timer|alarm)", low)
+             or re.fullmatch(rf"(?:set |start )?(?:a |an )?{when} (?:timer|alarm) (?:for|to) {what}", low)
+             or re.fullmatch(rf"(?:set |start )?(?:a |an )?(?:timer|alarm) (?:for |of )?{when} (?:for|to) {what}", low)
+             or re.fullmatch(rf"remind me in {when}", low)
+             or re.fullmatch(rf"remind me in {when} (?:to |about |that )?{what}", low)
+             or re.fullmatch(rf"remind me (?:to |about |that )?{what} in {when}", low))
     if not found:
         return None
-    parts = found.groups()
-    if low.startswith("remind me") and not low.startswith("remind me in"):
-        parts = parts[::-1]
-    seconds = seconds_in(parts[0])
+    seconds = seconds_in(found["when"])
     if not seconds or seconds > MOST:
         return None
-    return "add", (seconds, parts[1] if len(parts) > 1 else "")
+    return "add", (seconds, found.groupdict().get("what") or "")
 
 
 def spoken(seconds):

@@ -139,6 +139,31 @@ class Spring:
 
 
 # ---- The dock ------------------------------------------------------------
+def typing_now():
+    """Sample activity only. No keyboard hooks, characters or key history."""
+    try:
+        if system.OS == "Windows":
+            import ctypes
+            # Recent input with a stationary pointer is usually typing or scrolling.
+            # Ask for only the last input time, never individual key states.
+            info = (ctypes.c_uint32 * 2)(8, 0)
+            if ctypes.windll.user32.GetLastInputInfo(info):
+                return ((ctypes.windll.kernel32.GetTickCount() - info[1]) & 0xffffffff) < 150
+            return False
+        if system.OS == "macOS":
+            import Quartz
+            return Quartz.CGEventSourceSecondsSinceLastEventType(
+                Quartz.kCGEventSourceStateCombinedSessionState, Quartz.kCGEventKeyDown) < .25
+        if system.OS == "Linux":
+            from system import linux
+            with linux._lock:
+                return any(linux._x().query_keymap())
+    except Exception:
+        # Keyboard state may be unavailable on a restricted desktop.
+        return False
+    return False
+
+
 class Dock:
     def __init__(self, root, on_click, monitor=0, on_menu=lambda: None):
         self.root, self.on_click = root, on_click
@@ -157,7 +182,10 @@ class Dock:
         self.timer = None
         self.next_blink = time.perf_counter() + 2
         self.last = time.perf_counter()
-        self.last_check = 0.0
+        self.last_check = self.last_input_check = -1.0
+        self.pointer = None
+        self.quiet_until = 0.0
+        self.priority = self.blocked = False
         self.last_frame = None
         self.mic = None  # a voice.Listener while voice is on
         self.along = 0.5  # where the dock rests along the bottom edge, 0..1
@@ -226,6 +254,8 @@ class Dock:
         self._cancel_timer()
         self._drop_content()
         self.kind = kind
+        self.priority = clickable or focus or asking
+        self.last_check = -1.0
         self.mood.target = 1.0 if asking else 0.0
         self.seen.target = 1.0
         win = self.content = tk.Toplevel(self.root)
@@ -256,6 +286,8 @@ class Dock:
         """Shrink back to the logo."""
         self._cancel_timer()
         self._drop_content()
+        self.priority = False
+        self.last_check = -1.0
         self.kind = "rest"
         self.mood.target = 0.0
         self.w.target = self.h.target = self.rest_size
@@ -277,21 +309,56 @@ class Dock:
             self.content = None
 
     # -- animation --
-    def _fullscreen_app(self):
-        """Is a video, game or slideshow covering this monitor?"""
+    def important(self, kind):
+        return self.priority or kind in ("question", "prompt", "settings", "reminder")
+
+    def prioritize(self):
+        """Keep just this panel visible until replaced or dismissed."""
+        self.priority = True
+        self.seen.target = 1.0
+
+    def _obstructs(self, box):
         window = system.foreground()
-        # Ghost's own layers span the screen too, and so does the desktop itself.
-        return bool(window and system.window_pid(window) != os.getpid() and not system.is_desktop(window)
-                    and system.fills(window, self.left, self.top, self.mw, self.mh))
+        if not window or system.window_pid(window) == os.getpid() or system.is_desktop(window):
+            return False
+        if system.fills(window, self.left, self.top, self.mw, self.mh):
+            return True
+        if self.kind == "rest":
+            return False
+        # Conservatively protect the whole active window, including its text caret.
+        l, t, r, b = system.window_rect(window)
+        x0, y0, x1, y1 = box
+        return max(l, x0) < min(r, x1) and max(t, y0) < min(b, y1)
+
+    def _visible(self, now, mx, my):
+        if self.important(self.kind):
+            return True
+        x0, y0, x1, y1 = self.body_box(self.w.target, self.h.target)
+        box = self.x + x0, self.y + y0, self.x + x1, self.y + y1
+        if now - self.last_check >= .3:
+            self.last_check = now
+            self.blocked = self._obstructs(box)
+        if self.kind == "rest":
+            return not self.blocked
+        if self.blocked:
+            return False
+        pad = self.px(42)
+        if box[0] - pad <= mx <= box[2] + pad and box[1] - pad <= my <= box[3] + pad:
+            self.quiet_until = max(self.quiet_until, now + .65)
+        if now - self.last_input_check >= .1:
+            self.last_input_check = now
+            stationary = self.pointer == (mx, my)
+            self.pointer = (mx, my)
+            if (system.OS != "Windows" or stationary) and typing_now():
+                self.quiet_until = now + 1.5
+        return now >= self.quiet_until
 
     def tick(self):
         now = time.perf_counter()
         dt, self.last = min(now - self.last, .04), now
-        if now - self.last_check > .5:
-            self.last_check = now
-            self.seen.target = 0.0 if self.kind == "rest" and self._fullscreen_app() else 1.0
         x0, y0, x1, y1 = self.body_box(self.w.value, self.h.value)
         mx, my = system.cursor()
+        self.seen.target = float(self._visible(now, mx, my))
         self.surface.pump(self.x + x0 <= mx <= self.x + x1 and self.y + y0 <= my <= self.y + y1)
         dx, dy = mx - (self.x + x0 + self.px(30)), my - (self.y + (y0 + y1) / 2)
         far = max(math.hypot(dx, dy), self.px(120))
@@ -301,7 +368,8 @@ class Dock:
             spring.step(dt)
         if self.content and self.fade < 1 and self.w.near(self.px(26)) and self.h.near(self.px(14)):
             self.fade = min(1.0, self.fade + dt * 7)
-            system.fade_window(self.content, self.fade)
+        if self.content:
+            system.fade_window(self.content, self.fade * max(0, min(1, self.seen.value)))
 
         blink = 0.0
         if now > self.next_blink:
@@ -309,7 +377,7 @@ class Dock:
             blink = math.sin(math.pi * min(t, 1))
             if t >= 1:
                 self.next_blink = now + random.uniform(2.5, 6)
-        lively = self.kind != "rest"
+        lively = self.kind != "rest" and self.seen.value > 0
         mic = bool(self.mic and self.mic.running)
         hearing = round(self.mic.segmenter.level, 1) if mic and self.mic.hearing else 0
         frame = (round(self.w.value, 1), round(self.h.value, 1), round(self.mood.value, 2),
