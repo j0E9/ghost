@@ -16,15 +16,16 @@ import control
 import quick_math
 import reader
 import system
+import timers
 
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'do simple sums and unit conversions, and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, set timers and reminders, and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
-HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk"}
+HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer"}
 
 
 class NotMine(Exception):
@@ -142,6 +143,8 @@ def parse(text, spoken=False):
         return Command("time", quick=True)
     if fits(r"what(?:'s| is) (?:the date|today'?s date|the date today)|what day is it(?: today)?"):
         return Command("date", quick=True)
+    if found := timers.parse(low):
+        return Command("timer", found, quick=True)
     if (result := quick_math.answer(low)) is not None:
         return Command("math", result, quick=True)
     if fits(r"(?:clear|erase|remove) (?:the |my |all |all the )?(?:screen|drawings?|ink)"):
@@ -258,6 +261,9 @@ def run(command, desktop, ui):
 
     if name == "help":
         return HELP
+    if name == "timer":
+        kind, what = arg
+        return timers.add(*what) if kind == "add" else timers.left() if kind == "list" else timers.cancel()
     if name == "time":
         return "It's " + time.strftime("%I:%M %p").lstrip("0")
     if name == "date":

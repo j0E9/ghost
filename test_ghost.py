@@ -12,6 +12,7 @@ import agent
 import commands
 import control
 import system
+import timers
 from control import Desktop, Stopped
 from voice import Segmenter, interpret
 
@@ -286,6 +287,51 @@ class ParseTest(unittest.TestCase):
     def test_spoken_full_stop_is_not_typed(self):
         self.assertEqual(commands.parse("Type hello there.", spoken=True).arg, "hello there")
         self.assertEqual(commands.parse("Type hello there.").arg, "hello there.")
+
+
+class TimerTest(unittest.TestCase):
+    def tearDown(self):
+        timers.cancel()
+
+    def test_phrases(self):
+        for text, arg in [
+            ("Set a timer for 4 minutes.", ("add", (240, ""))),
+            ("set a 3 minute timer for tea", ("add", (180, "tea"))),
+            ("Remind me in 10 minutes to take the tea out", ("add", (600, "take the tea out"))),
+            ("remind me to call mum in half an hour", ("add", (1800, "call mum"))),
+            ("set a timer for two and a half minutes", ("add", (150, ""))),
+            ("timer for an hour and a half", ("add", (5400, ""))),
+            ("set a timer for 1 minute 30 seconds", ("add", (90, ""))),
+            ("cancel my timers", ("cancel", None)),
+            ("how long is left on the timer?", ("list", None)),
+        ]:
+            with self.subTest(text=text):
+                command = commands.parse(text, spoken=True)
+                self.assertEqual((command.name, command.arg, command.quick), ("timer", arg, True))
+        self.assertIn("timer", commands.HARMLESS)
+        for text in ["set a timer", "set a timer for 2 days", "remind me to buy milk tomorrow",
+                     "remind me in 0 minutes to blink"]:
+            with self.subTest(text=text):
+                self.assertIsNone(commands.parse(text))
+
+    def test_rings_once_with_the_label(self):
+        rang = threading.Event()
+        notes = []
+        with mock.patch.object(timers, "on_ring", lambda note: (notes.append(note), rang.set())):
+            self.assertEqual(timers.add(0.05, "take the tea out"), "I'll remind you in 1 second to take the tea out")
+            self.assertTrue(rang.wait(2))
+        self.assertEqual(notes, ["Reminder: Take the tea out"])
+        self.assertEqual(timers.left(), "No timers are running")
+
+    def test_list_and_cancel(self):
+        with mock.patch.object(timers, "on_ring") as ring:
+            commands.run(commands.parse("set a timer for 5 minutes"), mock.Mock(), mock.Mock())
+            timers.add(90, "tea")
+            self.assertEqual(timers.left(), "1 minute 30 seconds left (tea); 5 minutes left")
+            self.assertEqual(commands.run(commands.parse("cancel the timers"), mock.Mock(), mock.Mock()),
+                             "Cancelled 2 timers")
+            self.assertEqual(timers.left(), "No timers are running")
+        ring.assert_not_called()
 
 
 class VoiceTest(unittest.TestCase):

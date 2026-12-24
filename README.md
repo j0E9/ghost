@@ -64,6 +64,7 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Read my screen", "copy this window" | Shows or copies the exact words (OCR), without explaining them |
 | "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
 | "Calculate 15 plus 8", "what's 12 divided by 5", "convert 2 miles to km", "100 f in c" | Does simple sums (one operator) and converts length, weight and temperature |
+| "Set a timer for 4 minutes", "remind me in 10 minutes to take the tea out", "how long is left?", "cancel my timers" | Shows and says the reminder when it is time. Timers end if you close Ghost |
 | "Where is the save button?", "point at Downloads" | Points at those words, if they are on the screen exactly once |
 | "Talk to me", "be quiet" | Answers out loud always, or never, until you restart Ghost. The settings can make it permanent |
 | "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |
