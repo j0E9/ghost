@@ -17,6 +17,7 @@ import notes
 import routines
 import tempfile
 import timers
+import watcher
 import os
 from control import Desktop, Stopped
 from voice import Segmenter, interpret
@@ -468,6 +469,49 @@ class MusicTest(unittest.TestCase):
         with mock.patch.object(commands.music, "parse", return_value=None):
             self.assertEqual(commands.parse("play the song Bohemian Rhapsody").arg, ("open", "song", "bohemian rhapsody"))
             self.assertEqual(commands.parse("pause").name, "media")
+
+
+class WatchTest(unittest.TestCase):
+    def test_phrases(self):
+        for text, on in [("Watch with me", True), ("watch this movie with me", True), ("start watching", True),
+                         ("Stop watching.", False), ("you can stop watching the film", False)]:
+            with self.subTest(text=text):
+                self.assertEqual(commands.parse(text, spoken=True)[:3], ("watch", on, True))
+        ui = mock.Mock()
+        commands.run(commands.parse("watch with me"), mock.Mock(), ui)
+        ui.watch.assert_called_once_with(True)
+
+    def test_keeps_only_the_last_minute_and_a_half(self):
+        from PIL import Image
+        w = watcher.Watcher(lambda: (0, 0, 10, 10), None)
+        for t in range(0, 200, 3):
+            w.keep(Image.new("RGB", (1920, 1080)), when=t)
+        frames = w.recent(now=200)
+        self.assertEqual(len(frames), watcher.KEEP // watcher.EVERY)
+        self.assertEqual([ago for ago, _ in frames], sorted((ago for ago, _ in frames), reverse=True))
+        self.assertLessEqual(frames[0][0], watcher.KEEP)
+        self.assertEqual(frames[-1][1]["source"]["media_type"], "image/jpeg")
+        self.assertEqual(w.end(), "I wasn't watching")
+        self.assertEqual(w.recent(), [])
+
+    def test_watching_runs_and_forgets(self):
+        from PIL import Image
+        grabbed = threading.Event()
+        w = watcher.Watcher(lambda: (0, 0, 10, 10), lambda box: grabbed.set() or Image.new("RGB", (100, 50)))
+        self.assertTrue(w.start().startswith("Watching with you"))
+        self.assertTrue(grabbed.wait(2))
+        self.assertTrue(w.on)
+        self.assertEqual(len(w.recent()), 1)
+        self.assertEqual(w.end(), "Stopped watching, and forgot what I saw")
+        self.assertFalse(w.on)
+        self.assertEqual(w.recent(), [])
+
+    def test_only_questions_about_the_film_get_the_frames(self):
+        import ghost
+        for text in ("what just happened?", "explain this scene", "who is the man in the hat?", "I missed that"):
+            self.assertTrue(ghost.WATCHING.search(text), text)
+        for text in ("open Notepad and write a list", "turn on dark mode"):
+            self.assertFalse(ghost.WATCHING.search(text), text)
 
 
 class VoiceTest(unittest.TestCase):

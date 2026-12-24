@@ -27,6 +27,7 @@ a Claude API key, which goes into the settings.
 import math
 import sys
 import threading
+import re
 import time
 import tkinter as tk
 import tkinter.font
@@ -38,6 +39,7 @@ import commands
 import control
 import settings
 import timers
+from watcher import Watcher
 import system
 from agent import Agent
 from control import Desktop, Stopped
@@ -90,6 +92,11 @@ def spell_out(text, width=76, most=14):
     return "\n".join(lines)
 
 
+# Requests that may be about the last minute and a half of a film or video, not only the screen now.
+WATCHING = re.compile(r"\b(?:happen|scene|miss|explain|recap|going on|just|plot|story|movie|film|show|episode|video"
+                      r"|why did|who (?:is|was)|what did)", re.I)
+
+
 class Task:
     """One request. Runs on its own thread; everything visible goes through app.q."""
 
@@ -133,6 +140,8 @@ class Task:
                     return self.post(self.app.finish, str(e)[:300])
             agent = Agent(self.app.make_client(), self.desktop, self)
             agent.design = self.app.design if self.earlier else None  # so that "make it taller" works
+            if WATCHING.search(self.request):  # "what just happened?" while watching a film together
+                agent.frames = self.app.watcher.recent()
             try:
                 note = agent.run(self.request, self.earlier)
             finally:
@@ -164,6 +173,12 @@ class Task:
 
     def talk(self, on):
         self.app.talk = on
+
+    def watch(self, on):
+        if on:
+            self.app.watch_monitor = control.active_monitor()
+            return self.app.watcher.start()
+        return self.app.watcher.end()
 
     def read_aloud(self, text):
         """Read it out loud now, asked for or not. "Stop" ends it."""
@@ -239,6 +254,8 @@ class Ghost(ScreenDraw):
             lambda text, echo: self.q.put(("heard", (text, echo))), lambda *state: self.q.put(("ears", state)),
             lambda: self.speaker.speaking)
         self.use_settings()
+        self.watch_monitor = self.monitor
+        self.watcher = Watcher(self.watch_area, control.grab)
         timers.on_ring = lambda note: self.q.put(("call", lambda: self.ring(note)))
         self.root.after(7000, self.welcome)
 
@@ -324,6 +341,11 @@ class Ghost(ScreenDraw):
         elif kind == "ask" and self.get_ready():
             self.turns = self.turns + 1 if state == "awake" else 0
             self.submit(request, spoken=True)
+
+    def watch_area(self):
+        found = system.monitors()
+        _, x, y, w, h = found[min(self.watch_monitor, len(found) - 1)]
+        return x, y, x + w, y + h
 
     def ring(self, note):
         """A timer went off: shown for a minute and said out loud, unless Ghost was told to be quiet.
@@ -452,6 +474,7 @@ class Ghost(ScreenDraw):
                 target["answer"](clicked)
 
     def quit(self):
+        self.watcher.end()
         self.speaker.quiet()
         self.ears.close()
         if self.task:
