@@ -494,6 +494,26 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(w.end(), "I wasn't watching")
         self.assertEqual(w.recent(), [])
 
+    def test_a_late_picture_is_not_kept_after_stopping(self):
+        from PIL import Image
+        release, grabbing = threading.Event(), threading.Event()
+
+        def slow_grab(box):
+            grabbing.set()
+            release.wait(2)
+            return Image.new("RGB", (100, 50))
+        w = watcher.Watcher(lambda: (0, 0, 10, 10), slow_grab)
+        w.start()
+        self.assertTrue(grabbing.wait(2))
+        old = w.thread
+        w.end()
+        w.grab = lambda box: threading.Event().wait(5)  # watching again, with no new picture yet
+        w.start()
+        release.set()  # the picture taken before stopping arrives now
+        old.join(2)
+        self.assertEqual(w.recent(), [])
+        w.end()
+
     def test_watching_runs_and_forgets(self):
         from PIL import Image
         grabbed = threading.Event()
@@ -510,7 +530,11 @@ class WatchTest(unittest.TestCase):
         import ghost
         for text in ("what just happened?", "explain this scene", "who is the man in the hat?", "I missed that"):
             self.assertTrue(ghost.WATCHING.search(text), text)
-        for text in ("open Notepad and write a list", "turn on dark mode"):
+        for text in ("what's going on?", "why did she leave?", "recap the last minute", "who was that?"):
+            self.assertTrue(ghost.WATCHING.search(text), text)
+        for text in ("open Notepad and write a list", "turn on dark mode", "show me how to change my wallpaper",
+                     "find a video about cooking", "just open my email", "what is the weather",
+                     "who is the president of France", "make a movie poster"):
             self.assertFalse(ghost.WATCHING.search(text), text)
 
 

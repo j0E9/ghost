@@ -54,21 +54,23 @@ class Watcher:
         while not stop.is_set() and time.monotonic() < self.until:
             started = time.monotonic()
             try:
-                self.keep(self.grab(self.area()))
+                self.keep(self.grab(self.area()), stop=stop)
             except Exception:  # a locked screen or a monitor that just went away: try again later
                 pass
             stop.wait(max(0.1, EVERY - (time.monotonic() - started)))
         if not stop.is_set():
             self.end()
 
-    def keep(self, image, when=None):
+    def keep(self, image, when=None, stop=None):
+        """Keep a picture, unless the watching it belongs to has ended in the meantime."""
         from PIL import Image
         if image.width > WIDTH:
             image = image.resize((WIDTH, max(1, image.height * WIDTH // image.width)), Image.BILINEAR)
         buf = io.BytesIO()
         image.convert("RGB").save(buf, "JPEG", quality=70)
-        with self.lock:
-            self.frames.append((time.monotonic() if when is None else when, buf.getvalue()))
+        with self.lock:  # end() sets `stop` before it clears, under this lock
+            if stop is None or not stop.is_set():
+                self.frames.append((time.monotonic() if when is None else when, buf.getvalue()))
 
     def recent(self, now=None):
         """[(seconds ago, image block for Claude), ...], oldest first. Empty when not watching."""

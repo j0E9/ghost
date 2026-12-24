@@ -93,8 +93,10 @@ def spell_out(text, width=76, most=14):
 
 
 # Requests that may be about the last minute and a half of a film or video, not only the screen now.
-WATCHING = re.compile(r"\b(?:happen|scene|miss|explain|recap|going on|just|plot|story|movie|film|show|episode|video"
-                      r"|why did|who (?:is|was)|what did)", re.I)
+WATCHING = re.compile(
+    r"\bwhat (?:just )?happen|\bwhat(?:'s| is| was) (?:going on|happening)|\b(?:this|that|the last) scene"
+    r"|\bexplain (?:this|that|the scene|what)|\brecap\b|\bdid i miss|\bi missed|\bwhat did (?:he|she|they|it) (?:say|do|mean)"
+    r"|\bwhy did (?:he|she|they|it|that)|\bwho (?:is|was|are|were) (?:that|this|he|she|they|the (?:man|woman|guy|girl|boy|kid|person|people))\b|\bthe (?:plot|story) so far", re.I)
 
 
 class Task:
