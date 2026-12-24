@@ -472,7 +472,7 @@ STATUS = {"set_timer": "Setting a timer", "type": "Typing", "key": "Pressing key
           "point": "Showing you", "list_devices": "Checking what is connected", "design_3d": "Designing",
           "export_3d": "Saving your design", "print_file": "Printing", "move_window": "Moving a window"}
 # These leave the screen as it was, so there is nothing new to show Claude.
-PASSIVE = {"screenshot", "zoom", "read_text", "copy_text", "cursor_position", "list_folder", "find_files", "read_file",
+PASSIVE = {"set_timer", "screenshot", "zoom", "read_text", "copy_text", "cursor_position", "list_folder", "find_files", "read_file",
            "write_file", "move_files", "delete_files", "system_info", "list_windows", "list_devices", "design_3d", "export_3d", "print_file"}
 
 
