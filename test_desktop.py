@@ -285,6 +285,8 @@ class DesktopTest(unittest.TestCase):
         self.until(lambda: self.state()["text"] != before, "the keyboard did not go back to the window")
 
     def test_07a_settings(self):
+        self.dock.rest()  # clicks pass through the note that the last test left
+        self.wait(1.2)
         x0, y0, x1, y1 = self.dock.body_box(self.dock.w.target, self.dock.h.target)
         system.set_cursor(self.dock.x + int((x0 + x1) / 2), self.dock.y + int((y0 + y1) / 2))
         self.wait(0.5)
