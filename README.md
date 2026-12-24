@@ -83,12 +83,16 @@ in a terminal, for example.
 
 ## Talking to Ghost
 
-Say **"Hey Ghost"** and what you want in one go: "Hey Ghost, open Notepad". Or say just "Hey
-Ghost", wait for "I'm listening", then speak. Ghost shows what it heard for a moment before
-it starts, so you can stop it if it misheard.
+Call Ghost by its name, the way you'd call a person: "Hey Ghost, open Notepad", "Ghost, what
+time is it?", "OK Ghost", or "open my email, Ghost". You can give it another name in the settings.
+Ghost shows what it heard for a moment before it starts, so you can stop it if it misheard.
 
-- **Ghost answers out loud** when you asked out loud, with the voice built into your computer. Then it
-  listens for a few seconds, so you can just go on talking, up to five times in a row.
+- **No need to repeat the name.** Once you've called it, just go on talking: "and now scroll down",
+  "read that out loud". Ghost keeps listening until you've been quiet for a minute (20 seconds to 10
+  minutes in the settings), or until you say "that's all", "thanks" or "go to sleep". To keep a TV
+  from running it, this ends after 15 requests or 15 minutes; then say its name again.
+
+- **Ghost answers out loud** when you asked out loud, with the voice built into your computer.
 - **"Stop"** also ends its talking. While it talks it ignores everything else, so that it never obeys itself.
 - **"Stop"** stops Ghost while it works, with no wake phrase needed. It takes a second or
   more to be understood, so Ctrl+Alt+X is faster.

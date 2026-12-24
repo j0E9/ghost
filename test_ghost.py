@@ -538,6 +538,81 @@ class WatchTest(unittest.TestCase):
             self.assertFalse(ghost.WATCHING.search(text), text)
 
 
+class NaturalWakeTest(unittest.TestCase):
+    def tearDown(self):
+        import voice
+        voice.set_name()
+
+    def test_called_by_name_in_many_ways(self):
+        for text, expected in {
+            "Ghost, open Notepad": ("ask", "open Notepad"), "OK Ghost what time is it": ("ask", "what time is it"),
+            "Yo Ghost!": ("wake", ""), "Ghost?": ("wake", ""), "Open Notepad, Ghost.": ("ask", "Open Notepad"),
+            "Excuse me Ghost, scroll down": ("ask", "scroll down"),
+            "Ghost stories are scary": None, "I saw a ghost, honestly": None, "open notepad ghost": None,
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(interpret(text, "idle"), expected)
+
+    def test_a_name_of_the_users_choosing(self):
+        import voice
+        voice.set_name("Jarvis")
+        self.assertEqual(interpret("Jarvis, open Notepad", "idle"), ("ask", "open Notepad"))
+        self.assertEqual(interpret("thanks, Jarvis", "idle"), ("ask", "thanks"))
+        self.assertIsNone(interpret("Hey Ghost, open Notepad", "idle"))
+
+    def test_done_for_now(self):
+        for text in ("That's all.", "thanks, that's all", "Go to sleep", "Bye!", "never mind", "No thanks", "thank you"):
+            self.assertEqual(interpret(text, "awake"), ("sleep", ""), text)
+        self.assertEqual(interpret("open Word", "awake"), ("ask", "open Word"))
+        self.assertIsNone(interpret("that's all", "idle"))
+
+    def app(self):
+        import ghost
+        app = mock.Mock(turns=0, woken=0.0, awake_until=0.0, MOST_TURNS=15, LONGEST_AWAKE=900, task=None)
+        app.ears.running = True
+        for name in ("awake", "keep_awake", "called"):
+            setattr(app, name, getattr(ghost.Ghost, name).__get__(app))
+        return ghost, app
+
+    def test_stays_awake_until_quiet(self):
+        ghost, app = self.app()
+        with mock.patch.object(ghost.settings, "get", return_value=60), mock.patch.object(ghost.time, "monotonic") as now:
+            now.return_value = 100000.0  # a computer that has been on for a long time
+            app.called()
+            self.assertTrue(app.awake())
+            now.return_value += 59
+            self.assertTrue(app.awake())
+            now.return_value += 2
+            self.assertFalse(app.awake())  # a minute of quiet
+            app.keep_awake()
+            app.turns = 15
+            self.assertFalse(app.awake())  # never for ever, whatever is heard
+            app.turns, now.return_value = 0, 100000.0 + 901
+            app.keep_awake()
+            self.assertFalse(app.awake())
+
+    def test_hey_ghost_with_a_request_starts_a_conversation(self):
+        ghost, app = self.app()
+        app.dock.kind = "rest"
+        with mock.patch.object(ghost.settings, "get", return_value=60), \
+                mock.patch.object(ghost.time, "monotonic", return_value=100000.0):
+            ghost.Ghost.on_heard(app, "Hey Ghost, open Notepad")
+            app.submit.assert_called_once_with("open Notepad", spoken=True)
+            self.assertTrue(app.awake())
+            ghost.Ghost.on_heard(app, "and scroll down")  # no name needed now
+            app.submit.assert_called_with("and scroll down", spoken=True)
+            self.assertEqual(app.turns, 1)
+
+    def test_only_a_call_by_name_pushes_the_dock_forward(self):
+        ghost, app = self.app()
+        app.get_ready.return_value = True
+        with mock.patch.object(ghost.settings, "get", return_value=60):
+            ghost.Ghost.listen_now(app)
+            app.prioritize.assert_called_once()
+            ghost.Ghost.listen_now(app, "Anything else?", show=3)
+            app.prioritize.assert_called_once()
+
+
 class VoiceTest(unittest.TestCase):
     def check(self, state, cases):
         for text, expected in cases.items():
