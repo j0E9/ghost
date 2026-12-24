@@ -95,6 +95,7 @@ class Task:
 
     def __init__(self, app, request, monitor, command=None, spoken=False):
         self.app, self.request, self.command, self.spoken = app, request, command, spoken
+        self.read_out = False
         self.stop = threading.Event()
         self.desktop = Desktop(self.stop, monitor)
         self.window = app.user_window
@@ -163,6 +164,11 @@ class Task:
 
     def talk(self, on):
         self.app.talk = on
+
+    def read_aloud(self, text):
+        """Read it out loud now, asked for or not. "Stop" ends it."""
+        self.read_out = True  # so that the closing note does not cut it short
+        self.app.speaker.say(text, most=6000)
 
     def point(self, x, y, label, wait, seconds=8):
         """Point at a place on the screen. With `wait`, until the user clicks there; returns whether they did."""
@@ -386,7 +392,7 @@ class Ghost(ScreenDraw):
             self.past.append((time.monotonic(), self.task.request[:500], note[:500]))
         task, self.task = self.task, None
         self.flash(note, max(least, len(note) * 70))
-        if task:
+        if task and not task.read_out:
             self.say(task, note, lambda finished: self.q.put(("call", lambda: self.go_on(finished))))
 
     # ---- pointing ----

@@ -65,6 +65,13 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
 | "Calculate 15 plus 8", "what's 12 divided by 5", "convert 2 miles to km", "100 f in c" | Does simple sums (one operator) and converts length, weight and temperature |
 | "Set a timer for 4 minutes", "remind me in 10 minutes to take the tea out", "how long is left?", "cancel my timers" | Shows and says the reminder when it is time. Timers end if you close Ghost |
+| "Find my file called invoice", "where is my budget file?", "find the matrix movie", "find my photos from Paris" | Searches your own folders by name and lists the newest matches |
+| "Open the movie The Matrix", "play the song Bohemian Rhapsody", "find my resume document and open it" | Opens the newest match. A film or song that isn't on your PC goes to Claude, which can look online |
+| "Play Queen", "play the album Abbey Road", "play my music", "make a playlist of Queen" | Plays the matching songs in your Music folder in your music player, or saves them as a playlist there. Music that isn't on your PC goes to Claude |
+| "Read my screen out loud", "read this to me", "read the file meeting notes out loud" | Reads the words out loud. Say "stop" to end it |
+| "Take a note that the plumber comes at 3", "add milk to my shopping list", "what's on my shopping list?", "remove milk from my shopping list", "open my notes" | Keeps notes and lists as text files in Documents, Ghost. Ghost asks before clearing a list |
+| "When I say good morning, open Gmail, then tell me the time and then read my notes", then just "good morning" | Your own phrase for up to 8 of these commands in a row. "What are my routines?", "forget good morning" |
+| "Flip a coin", "roll two dice", "pick a number between 1 and 100", "how much battery is left?" | Answers at once |
 | "Where is the save button?", "point at Downloads" | Points at those words, if they are on the screen exactly once |
 | "Talk to me", "be quiet" | Answers out loud always, or never, until you restart Ghost. The settings can make it permanent |
 | "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |

@@ -143,7 +143,18 @@ def list_folder(path, ask):
 
 
 def find(query, folder, check, seconds=15):
-    """Files and folders whose name holds every word of `query`, newest first."""
+    """Files and folders whose name holds every word of `query`, newest first, described for Claude."""
+    found, complete = find_paths(query, folder, check, seconds)
+    rows = [describe(path) for path in found[:MAX_FOUND]]
+    if len(found) > MAX_FOUND:
+        rows.append(f"... and {len(found) - MAX_FOUND} older ones")
+    if not complete:
+        rows.append("I ran out of time before looking everywhere. Name a folder to search less.")
+    return "\n".join(rows) or "Nothing found"
+
+
+def find_paths(query, folder, check, seconds=15, kinds=None):
+    """([path, ...] newest first, whether every folder was searched). `kinds`: file endings to keep."""
     words = query.lower().split()
     if not words:
         raise ValueError("Say what the name contains")
@@ -163,6 +174,8 @@ def find(query, folder, check, seconds=15):
             folders[:] = [f for f in folders if not f.startswith((".", "$")) and f.lower() not in SKIP]
             for name in folders + files:
                 low = name.lower()
+                if kinds is not None and os.path.splitext(low)[1] not in kinds:
+                    continue
                 if all(fnmatch.fnmatch(low, w) if set(w) & set("*?") else w in low for w in words):
                     path = os.path.join(here, name)
                     try:
@@ -170,12 +183,7 @@ def find(query, folder, check, seconds=15):
                     except OSError:
                         pass
     found.sort(reverse=True)
-    rows = [describe(path) for _, path in found[:MAX_FOUND]]
-    if len(found) > MAX_FOUND:
-        rows.append(f"... and {len(found) - MAX_FOUND} older ones")
-    if not complete:
-        rows.append("I ran out of time before looking everywhere. Name a folder to search less.")
-    return "\n".join(rows) or "Nothing found"
+    return [path for _, path in found], complete
 
 
 def read(path, start, ask):
