@@ -345,8 +345,20 @@ def windows():
     return found
 
 
-@_locked
 def raise_window(window):
+    """A window manager may ignore the request when another app has just taken the keyboard, so look and ask again."""
+    _activate(window)
+    for _ in range(4):
+        end = time.monotonic() + 0.25
+        while time.monotonic() < end:
+            if foreground() == window:
+                return
+            time.sleep(0.02)
+        focus(window)
+
+
+@_locked
+def _activate(window):
     _message(_window(window), "_NET_ACTIVE_WINDOW", 2, X.CurrentTime)
 
 

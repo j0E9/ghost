@@ -427,6 +427,13 @@ class DesktopTest(unittest.TestCase):
             system.focus((other.pid, 0))
             self.wait(1)
         self.assertEqual(system.window_pid(system.foreground()), other.pid)
+        if system.OS == "Linux":  # its window managers sometimes ignore the first request
+            mine, theirs = (next(w for w, _ in system.windows() if system.window_pid(w) == pid)
+                            for pid in (self.state()["pid"], other.pid))
+            for i in range(20):
+                window = theirs if i % 2 else mine
+                system.raise_window(window)
+                self.assertEqual(system.foreground(), window, f"window {i} did not come to the front")
         number = next(i for i, (w, _) in enumerate(system.windows()) if system.window_pid(w) == self.state()["pid"])
         file = os.path.join(self.folder.name, "note.txt")
         client = FakeClient([call("list_windows", {}, False), call("use_window", {"number": number, "action": "front"}, False)],
