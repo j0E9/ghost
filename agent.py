@@ -8,12 +8,11 @@ import threading
 
 import files
 import model3d
+import settings
 import shell
 import system
 from control import Stopped, open_target
 
-MODEL = "claude-opus-5-5"
-MAX_TURNS = 40
 PATHS = "Full path, or one that starts with ~ or with Desktop, Documents, Downloads, Pictures, Music or Videos"
 HALTED = "Not executed: an earlier computer action in this turn failed."
 
@@ -462,18 +461,18 @@ PASSIVE = {"screenshot", "zoom", "read_text", "copy_text", "cursor_position", "l
            "write_file", "move_files", "delete_files", "system_info", "list_windows", "list_devices", "design_3d", "export_3d", "print_file"}
 
 
-def ask(client, messages):
+def ask(client, messages, model, effort):
+    # If Claude declines, let the API retry on a fallback model. Haiku has none.
+    fallback = {} if "haiku" in model else {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     return client.beta.messages.create(
-        model=MODEL,
+        model=model,
         max_tokens=16000,
         system=SYSTEM,
         tools=TOOLS,
         messages=messages,
         cache_control={"type": "ephemeral"},
-        output_config={"effort": "medium"},
-        # If Claude Opus 5.5 declines, let the API retry on a fallback model.
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
+        output_config={"effort": effort},
+        **fallback,
     )
 
 
@@ -482,6 +481,8 @@ class Agent:
 
     def __init__(self, client, desktop, ui):
         self.client, self.desktop, self.ui = client, desktop, ui
+        # Fixed for the whole request: the model has to stay the same within a conversation.
+        self.model, self.effort, self.steps = (settings.get(n) for n in ("model", "effort", "steps"))
         self.allowed = set()
         self.windows = []
         self.design = None  # (model3d.Design, has the user confirmed it?)
@@ -501,12 +502,14 @@ class Agent:
             d.screenshot(),
         ]}]
         try:
-            for _ in range(MAX_TURNS):
+            for _ in range(self.steps):
                 self.ui.status("Thinking")
-                response = ask(self.client, messages)
+                response = ask(self.client, messages, self.model, self.effort)
                 d.check()
                 if response.stop_reason == "refusal":
                     return "Claude declined to do that."
+                if response.stop_reason == "schema_enforcement_failed":
+                    return "Claude got muddled and I stopped. Please ask again."
                 if response.stop_reason == "max_tokens":
                     return "That got too long, so I stopped. Try a smaller step."
                 calls = [b for b in response.content if b.type == "tool_use"]
@@ -515,7 +518,7 @@ class Agent:
                     return text.strip() or "Done."
                 messages.append({"role": "assistant", "content": response.content})
                 messages.append({"role": "user", "content": self.run_calls(calls)})
-            return f"I stopped after {MAX_TURNS} steps without finishing."
+            return f"I stopped after {self.steps} steps without finishing."
         finally:
             d.release_all()
 

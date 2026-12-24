@@ -20,7 +20,7 @@ import system
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'do simple sums and unit conversions, and tell the time. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
@@ -134,6 +134,10 @@ def parse(text, spoken=False):
 
     if fits(r"help|what can you do|what can i say"):
         return Command("help", quick=True)
+    # "Open settings" means those of the computer.
+    if fits(r"settings|preferences|(?:(?:open|show|change) )?(?:me )?(?:your|ghost(?:'?s)?) (?:settings|preferences)"
+            r"|(?:add|set|enter|change|save) (?:my |the |an |your )?(?:claude )?api key"):
+        return Command("settings", quick=True)
     if fits(r"what time is it|what(?:'s| is) the time|(?:tell me )?the time"):
         return Command("time", quick=True)
     if fits(r"what(?:'s| is) (?:the date|today'?s date|the date today)|what day is it(?: today)?"):

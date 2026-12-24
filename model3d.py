@@ -15,6 +15,7 @@ import tempfile
 import numpy as np
 from PIL import Image
 
+import settings
 import shell
 import system
 
@@ -316,7 +317,7 @@ class Design:
         formats = [f for f in ("glb", "blend") if f in formats]
         if not formats:
             raise ValueError("Choose glb, blend or both")
-        blender = system.blender() if "blend" in formats else None
+        blender = (settings.get("blender") or system.blender()) if "blend" in formats else None
         if "blend" in formats and not blender:
             if formats == ["blend"]:
                 raise ValueError("A .blend file needs Blender (free, blender.org), and it is not on this computer")

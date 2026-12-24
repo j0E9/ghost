@@ -535,12 +535,22 @@ def button_down():
 
 
 # ---- Voice and connected devices ------------------------------------------
-def synthesize(text):
+def voices():
+    """The English voices of this computer: [(what to pass to synthesize, name to show)]"""
+    program = shutil.which("espeak-ng") or shutil.which("espeak")
+    if not program:
+        return []
+    rows = subprocess.run([program, "--voices=en"], capture_output=True, text=True, timeout=20).stdout.splitlines()[1:]
+    return [(row[1], row[3].replace("_", " ")) for row in map(str.split, rows) if len(row) > 3]
+
+
+def synthesize(text, chosen="", speed=1.0):
     """The spoken text as the bytes of a .wav file."""
     program = shutil.which("espeak-ng") or shutil.which("espeak")
     if not program:
         raise OSError("no voice: install espeak-ng")
-    return subprocess.run([program, "-v", "en", "--stdin", "--stdout"], input=text.encode(), check=True,
+    return subprocess.run([program, "-v", chosen if chosen in [v for v, _ in voices()] else "en",
+                           "-s", str(round(175 * speed)), "--stdin", "--stdout"], input=text.encode(), check=True,
                           capture_output=True, timeout=60).stdout
 
 
@@ -636,6 +646,10 @@ def launch(app):
 def open_path(path):
     subprocess.Popen(["xdg-open", path], start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def settings_folder():
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "ghost")
 
 
 def shell_command(command):
@@ -980,9 +994,10 @@ class Surface:
 
     hidden_from_capture = False  # X11 has no way to leave a window out of screenshots
 
-    def __init__(self, root, w, h, press, drag, release):
+    def __init__(self, root, w, h, press, drag, release, menu):
         self.layer = _Layer(0, 0, w, h, X.ButtonPressMask | X.ButtonReleaseMask | X.Button1MotionMask)
         self.handlers = {X.ButtonPress: press, X.MotionNotify: drag, X.ButtonRelease: release}
+        self.menu = menu
         self.passing = False
         self.box = None
         self.painted = None
@@ -1015,7 +1030,9 @@ class Surface:
         d = self.layer.d
         while d.pending_events():
             e = d.next_event()
-            if e.type in self.handlers and (e.type == X.MotionNotify or e.detail == 1):
+            if e.type == X.ButtonRelease and e.detail == 3:
+                self.menu(None)
+            elif e.type in self.handlers and (e.type == X.MotionNotify or e.detail == 1):
                 self.handlers[e.type](SimpleNamespace(x_root=e.root_x, y_root=e.root_y))
 
     def paint(self, image, opacity, box):

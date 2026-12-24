@@ -38,7 +38,7 @@ games, and is kept out of the screenshots Ghost takes.
   connected to my PC?". Ghost uses monitors and printers directly, and other devices through their app,
   the system settings or a command. It always asks before printing.
 - **Follow up.** "Now move it to the desktop" works: Ghost remembers your last five requests for 15
-  minutes. They are kept in memory only, never saved.
+  minutes. They are kept in memory only, never saved, and you can turn this off.
 - **Tell you what's on your screen.** "What is on my screen?", "what does this error mean?",
   "copy the phone number on this page". Ghost looks at your monitors and reads the exact
   words with text recognition (OCR) that runs on your own computer.
@@ -65,7 +65,7 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
 | "Calculate 15 plus 8", "what's 12 divided by 5", "convert 2 miles to km", "100 f in c" | Does simple sums (one operator) and converts length, weight and temperature |
 | "Where is the save button?", "point at Downloads" | Points at those words, if they are on the screen exactly once |
-| "Talk to me", "be quiet" | Answers out loud always, or never, until you restart Ghost |
+| "Talk to me", "be quiet" | Answers out loud always, or never, until you restart Ghost. The settings can make it permanent |
 | "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |
 
 The whole request has to fit one of these. Anything else, such as "open Notepad and write a
@@ -92,6 +92,24 @@ it starts, so you can stop it if it misheard.
 Anyone in the room, or a video, can say "Hey Ghost" too. Turn the microphone off when that
 matters.
 
+## Settings
+
+**Right-click the logo**, click "Settings" in the type box, or say "Hey Ghost, settings". Changes count at
+once and are kept for next time.
+
+| Tab | What you can set |
+|---|---|
+| Claude | Your API key, the model, how hard it thinks, and after how many steps it gives up |
+| Voice | Whether the microphone is on from the start, when Ghost answers out loud, its voice and speed |
+| More | Whether it remembers earlier requests, where Blender is, and a reset |
+
+**Your API key** goes into your computer's own password store: Windows Credential Manager, the macOS Keychain or
+the Linux keyring. It is never written to Ghost's own files or shown again, and Ghost tries it out before saving it. The other settings are in
+`%APPDATA%\Ghost`, `~/Library/Application Support/Ghost` or `~/.config/ghost`. The panel closes when a request
+starts, so Claude never sees it or clicks in it.
+
+"Hey Ghost, open settings" still opens the settings of your computer.
+
 ## Staying in control
 
 Ghost works on your real desktop, so watch it while it works.
@@ -100,7 +118,7 @@ Ghost works on your real desktop, so watch it while it works.
   that shortcut, Ghost refuses to take control.
 - **Built into the code:** Ghost needs your OK before clicking or typing in terminals, system
   settings, task managers, app launchers or common password managers, and before risky
-  shortcuts such as Win+R, Shift+Delete or Spotlight. It gives up after 40 steps.
+  shortcuts such as Win+R, Shift+Delete or Spotlight. It gives up after 40 steps, unless you choose 20 or 80.
 - **Commands always ask**, every time, and the card shows every character of the command. They get no
   administrator rights, and Ctrl+Alt+X ends them. Read the command before you click Yes: once it runs,
   it can do whatever you can do.
@@ -151,8 +169,9 @@ Ghost needs an **X11 (Xorg) session**. Many systems now start Wayland, which sto
 or controlling each other: there Ghost says so, and only opens apps and websites and answers simple
 questions. You can usually pick an Xorg session with the gear icon on the sign-in screen.
 
-The commands under "Without Claude" work right away. For everything else, give Ghost API
-credentials with `ant auth login`, or set `ANTHROPIC_API_KEY`.
+The commands under "Without Claude" work right away. For everything else, right-click the
+logo and enter an API key from the [Claude Console](https://platform.claude.com/keys/api-keys). A sign-in with
+`ant auth login` or `ANTHROPIC_API_KEY` works too; a key saved in Ghost goes first.
 
 ## Run
 
@@ -172,6 +191,7 @@ On a Mac, Alt is the Option key.
 | Keys | Action |
 |---|---|
 | Ctrl+Alt+A, or click the logo | Talk to Ghost (type; on Windows, Win+H dictates) |
+| Right-click the logo | Settings |
 | Ctrl+Alt+X | **Stop** what Ghost is doing |
 | Ctrl+Alt+M | Microphone on / off |
 | Ctrl+Alt+D (Linux: Ctrl+Alt+P) | Pen mode: draw with the mouse (1–7 colours, +/- size, Esc to exit) |
@@ -183,6 +203,7 @@ On a Mac, Alt is the Option key.
 
 - `ghost.py`: start here. Hotkeys, requests and drawing.
 - `dock.py`: the logo and the animated dock.
+- `settings.py`, `panel.py`: what you can change, and the panel for it.
 - `commands.py`: the built-in commands that need no AI.
 - `quick_math.py`: simple sums and unit conversions.
 - `agent.py`: the AI loop and its instructions.
@@ -194,7 +215,7 @@ On a Mac, Alt is the Option key.
 - `reader.py`: reads text on the screen (OCR).
 - `voice.py`: the microphone, the wake phrase and speech to text.
 - `system/`: everything that differs between Windows, macOS and Linux.
-- `test_ghost.py`, `test_abilities.py`, `test_jarvis.py`, `test_quick_math.py`: quick tests (`python -m unittest`).
+- `test_ghost.py`, `test_abilities.py`, `test_jarvis.py`, `test_quick_math.py`, `test_settings.py`: quick tests (`python -m unittest`).
 - `test_desktop.py`: drives the whole app on a real desktop. Set `GHOST_DESKTOP=1` to run it; it
   uses the mouse and keyboard for a minute, so leave the computer alone meanwhile. GitHub runs both on all three systems.
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.
@@ -205,7 +226,7 @@ On a Mac, Alt is the Option key.
   your request and after each step. It shows
   one monitor, the one you're working on, unless Ghost needs to look at another. Close
   anything private first.
-- Set `GHOST_BLENDER` to the Blender program if Ghost does not find it.
+- If Ghost does not find Blender, enter its place in the settings, under More.
 - What Ghost reads from files and what commands print also goes to the Claude API.
 - Longer jobs take more steps, so they cost more than a single drawing.
 - Text recognition covers the languages installed on your system, and can slip on code and web
