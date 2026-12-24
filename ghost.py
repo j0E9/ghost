@@ -10,6 +10,8 @@ Say "Hey Ghost" and what you want, or press Ctrl+Alt+A or click the logo and typ
     "what is on my screen?"
 Simple ones such as "open Notepad", "scroll down" or "volume up" run without Claude (commands.py).
 
+Right-click the logo for the settings (panel.py), such as your Claude API key.
+
 Hotkeys (on a Mac, Alt is the Option key):
   Ctrl+Alt+A   ask Ghost
   Ctrl+Alt+X   STOP whatever Ghost is doing
@@ -19,7 +21,7 @@ Hotkeys (on a Mac, Alt is the Option key):
   Ctrl+Alt+Q   quit
 
 Needs: pip install -r requirements.txt. Anything beyond the built-in commands also needs
-Claude API credentials (`ant auth login`, or set ANTHROPIC_API_KEY).
+a Claude API key, which goes into the settings.
 """
 
 import math
@@ -34,23 +36,25 @@ from PIL import ImageTk
 
 import commands
 import control
+import settings
 import system
 from agent import Agent
 from control import Desktop, Stopped
 from dock import ASKING, BODY, DIM, TEXT, Dock, button
+from panel import Panel
 from screen_draw import ScreenDraw
 from speech import Speaker
 from voice import Listener, interpret
 
 
-NO_SIGN_IN = "No Claude API sign-in: run `ant auth login` or set ANTHROPIC_API_KEY."
+NO_SIGN_IN = "I have no Claude API key yet: right-click my logo to add one."
 
 
 def explain(error):
     """A short note for the user about why a request failed."""
     import anthropic
     if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
-        return "Claude did not accept the sign-in. Check your API key or run `ant auth login`."
+        return "Claude did not accept the sign-in. Right-click my logo to check your API key."
     if isinstance(error, anthropic.RateLimitError):
         return "Claude is rate limited right now. Try again in a minute."
     if isinstance(error, anthropic.APIStatusError):
@@ -209,22 +213,33 @@ class Ghost(ScreenDraw):
         self.monitor = control.active_monitor()
         self.user_window = None
         self.awake_until = 0
-        self.speaker = Speaker()
+        settings.load()
+        self.speaker = Speaker(lambda: (settings.get("voice"), settings.get("speed")))
         self.talk = None  # out loud: True always, False never, None when asked out loud
         self.turns = 0  # requests in a row without the wake phrase
         self.design = None  # the latest 3D design
         self.pointing = None
         self.confirming = False
+        self.entry = self.panel = None  # the type box and the settings, once they have been open
         self.past = []  # (when, request, closing note), so that "now do it again" makes sense
         self.refuse = None  # answers "no" to the open question
         super().__init__()
-        self.dock = Dock(self.root, self.open_prompt, self.monitor)
+        self.dock = Dock(self.root, self.open_prompt, self.monitor, self.open_settings)
         self.flash("Waking up...", 4000)
         self.stay_on_top()
         self.ears = self.dock.mic = Listener(
             lambda text, echo: self.q.put(("heard", (text, echo))), lambda *state: self.q.put(("ears", state)),
             lambda: self.speaker.speaking)
-        self.ears.start()
+        self.use_settings()
+        self.root.after(7000, self.welcome)
+
+    def welcome(self):
+        """Somebody without an API key should find out where it goes."""
+        def look():
+            if not settings.sign_in():
+                self.q.put(("call", lambda: not self.task and self.dock.kind in ("rest", "note") and self.flash(
+                    "Right-click my logo to add your Claude API key", 6000)))
+        threading.Thread(target=look, daemon=True).start()
 
     def stay_on_top(self):
         if system.tend():
@@ -233,8 +248,7 @@ class Ghost(ScreenDraw):
         self.root.after(500, self.stay_on_top)
 
     def make_client(self):
-        import anthropic
-        return anthropic.Anthropic()
+        return settings.client()
 
     # ---- commands ----
     def on_command(self, cmd, arg):
@@ -264,7 +278,7 @@ class Ghost(ScreenDraw):
 
     # ---- voice ----
     def on_ears(self, state, message):
-        if self.task or self.dock.kind in ("prompt", "listening"):
+        if self.task or self.dock.kind in ("prompt", "listening", "settings"):
             return
         if state == "on":
             self.flash('I\'m listening. Say "Hey Ghost" and what you need', 4000)
@@ -276,7 +290,7 @@ class Ghost(ScreenDraw):
             self.ears.close()
             if self.dock.kind == "listening":
                 self.dock.rest()
-            if not self.task and self.dock.kind != "prompt":
+            if not self.task and self.dock.kind not in ("prompt", "settings"):
                 self.flash(f"Microphone off. {system.CHORD}+M turns it back on", 3000)
         else:
             self.ears.start()
@@ -348,6 +362,8 @@ class Ghost(ScreenDraw):
 
     def earlier(self, minutes=15, most=5):
         """What was asked just before, for follow-up requests. Kept in memory only."""
+        if not settings.get("remember"):
+            self.past.clear()
         now = time.monotonic()
         self.past = [p for p in self.past if now - p[0] < minutes * 60][-most:]
         return [p[1:] for p in self.past]
@@ -503,7 +519,9 @@ class Ghost(ScreenDraw):
             return False
         self.set_mode(False)
         self.speaker.quiet()
-        if self.dock.kind != "prompt":
+        if self.dock.kind == "settings":
+            self.close_settings()  # Claude has no business there
+        elif self.dock.kind != "prompt":
             self.user_window = system.foreground()
             self.monitor = control.active_monitor()
             self.dock.set_monitor(self.monitor)
@@ -521,6 +539,10 @@ class Ghost(ScreenDraw):
             row = tk.Frame(f, bg=BODY, width=px(520), height=px(34))
             row.pack_propagate(False)
             row.pack()
+            more = self.label(row, "Settings", 9, "#6ef0ff")
+            more.configure(cursor="hand2")
+            more.bind("<ButtonRelease-1>", lambda e: self.open_settings())
+            more.pack(side="right", padx=(px(12), 0))
             self.label(row, system.DICTATION or "Enter to send", 9, DIM).pack(side="right", padx=(10, 0))
             entry = self.entry = tk.Entry(row, font=system.font(14), bg=BODY, fg=TEXT, bd=0,
                                           insertbackground="#6ef0ff", insertwidth=2, relief="flat",
@@ -542,7 +564,8 @@ class Ghost(ScreenDraw):
 
     def take_keyboard(self, entry, tries=8):
         """Some systems refuse the keyboard until the window is really on screen, so ask again."""
-        if self.dock.kind != "prompt" or entry is not self.entry:
+        current = {"prompt": self.entry, "settings": self.panel and self.panel.focus}.get(self.dock.kind)
+        if entry is not current or not entry.winfo_exists():
             return
         self.dock.content.focus_force()
         ready = system.give_keyboard(self.dock.content)
@@ -556,12 +579,44 @@ class Ghost(ScreenDraw):
             if self.user_window:  # back to the app the user was in
                 system.focus(self.user_window)
 
+    # ---- settings ----
+    def open_settings(self, tab="claude", window=None):
+        if self.task:
+            return  # not while Ghost has the mouse
+        if self.dock.kind == "settings":
+            return self.close_settings()
+        self.set_mode(False)
+        self.speaker.quiet()
+        if window:
+            self.user_window = window
+        elif self.dock.kind != "prompt":
+            self.user_window = system.foreground()
+            self.monitor = control.active_monitor()
+            self.dock.set_monitor(self.monitor)
+        self.panel = Panel(self, tab)
+
+    def close_settings(self):
+        if self.dock.kind == "settings":
+            self.dock.rest()
+            if self.user_window:
+                system.focus(self.user_window)
+
+    def use_settings(self, changed=("mic", "talk")):
+        """Bring what is already running in line with these settings. The others are looked up when needed."""
+        if "talk" in changed:
+            self.talk = {"always": True, "never": False}.get(settings.get("talk"))
+        # Only when it was about the microphone: it may be off for now with the shortcut.
+        if "mic" in changed and self.ears.running != settings.get("mic"):
+            self.ears.start() if settings.get("mic") else self.ears.close()
+
     def submit(self, text, spoken=False):
         text = text.strip()
         self.close_prompt()
         if not text:
             return
         command = commands.parse(text, spoken)
+        if command and command.name == "settings":
+            return self.open_settings(window=self.user_window)
         problem = system.cannot_control()
         if problem and not (command and command.name in commands.HARMLESS):
             self.flash(problem + '. Say "help" for what I can do.', 10000)

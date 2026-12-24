@@ -49,12 +49,16 @@ r.after(300, front); r.after(900, front); r.after(400, fill); tell(); r.mainloop
 class DesktopTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        global commands, control, ghost, system
+        global commands, control, ghost, settings, system
         import commands
         import control
         import ghost
+        import settings
         import system
         cls.folder = tempfile.TemporaryDirectory()
+        os.environ["GHOST_SETTINGS"] = os.path.join(cls.folder.name, "settings.json")  # not the user's own
+        settings.sign_in = lambda: None
+        ghost.Ghost.welcome = lambda self: None
         cls.state_file = os.path.join(cls.folder.name, "state.txt")
         script = os.path.join(cls.folder.name, "target.py")
         with open(script, "w", encoding="utf-8") as f:
@@ -279,6 +283,30 @@ class DesktopTest(unittest.TestCase):
         self.app.get_ready()
         self.assertEqual(self.ask("type back"), "Typed")
         self.until(lambda: self.state()["text"] != before, "the keyboard did not go back to the window")
+
+    def test_07a_settings(self):
+        x0, y0, x1, y1 = self.dock.body_box(self.dock.w.value, self.dock.h.value)
+        system.set_cursor(self.dock.x + int((x0 + x1) / 2), self.dock.y + int((y0 + y1) / 2))
+        self.wait(0.5)
+        system.button("right", True)
+        self.wait(0.1)
+        system.button("right", False)
+        self.until(lambda: self.dock.kind == "settings", "a right click did not open the settings")
+        panel = self.app.panel
+        self.until(lambda: panel.entry, "there is no place for the key")
+        self.wait(1.5)
+        self.picture("settings")
+        control.Desktop(threading.Event()).perform("type", {"text": "not a key"})
+        self.until(lambda: panel.entry.get() == "not a key", "typing did not reach the settings")
+        find = lambda text, inside: next((w for c in inside.winfo_children() for w in [
+            c if c.winfo_class() == "Label" and c.cget("text") == text else find(text, c)] if w), None)
+        self.click(find("Sonnet 5.6", panel.frame))
+        self.until(lambda: settings.get("model") == "claude-sonnet-5-6", "a click did not choose the model")
+        self.assertEqual(panel.entry.get(), "not a key")
+        control.Desktop(threading.Event()).perform("key", {"text": "esc"})
+        self.until(lambda: self.dock.kind == "rest", "Esc did not close the settings")
+        self.until(lambda: system.window_pid(system.foreground()) == self.state()["pid"], "focus did not go back")
+        self.assertNotIn("not a key", self.state()["text"])
 
     def test_08_pen(self):
         self.dock.rest()

@@ -140,7 +140,7 @@ class Spring:
 
 # ---- The dock ------------------------------------------------------------
 class Dock:
-    def __init__(self, root, on_click, monitor=0):
+    def __init__(self, root, on_click, monitor=0, on_menu=lambda: None):
         self.root, self.on_click = root, on_click
         self.s = system.scale()
         self.W, self.H, self.margin = self.px(720), self.px(460), self.px(26)
@@ -163,7 +163,8 @@ class Dock:
         self.along = 0.5  # where the dock rests along the bottom edge, 0..1
 
         self.drag = None
-        self.surface = system.Surface(root, self.W, self.H, self._press, self._drag, self._release)
+        self.surface = system.Surface(root, self.W, self.H, self._press, self._drag, self._release,
+                                      lambda e: on_menu())
         self.set_monitor(monitor)
         if not self.surface.hidden_from_capture:
             control.covered = self.covered

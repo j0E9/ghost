@@ -469,11 +469,21 @@ def button_down():
 
 
 # ---- Voice and connected devices ------------------------------------------
-def synthesize(text):
+def voices():
+    """The English voices of this computer: [(what to pass to synthesize, name to show)]"""
+    out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=20).stdout
+    found = re.findall(r"^(.+?)\s+(en[_-]\w+)\s+#", out, re.M)
+    return [(name, name if "(" in name else f"{name} ({language.replace('_', '-')})") for name, language in found]
+
+
+def synthesize(text, chosen="", speed=1.0):
     """The spoken text as the bytes of a .wav file."""
+    how = ["-r", str(round(175 * speed))] if speed != 1 else []
+    if chosen and chosen in [name for name, _ in voices()]:
+        how += ["-v", chosen]
     with tempfile.TemporaryDirectory() as folder:
         path = os.path.join(folder, "say.wav")
-        subprocess.run(["say", "-o", path, "--file-format=WAVE", "--data-format=LEI16@22050", "-f", "-"],
+        subprocess.run(["say", *how, "-o", path, "--file-format=WAVE", "--data-format=LEI16@22050", "-f", "-"],
                        input=text.encode(), check=True, capture_output=True, timeout=60)
         with open(path, "rb") as f:
             return f.read()
@@ -531,6 +541,10 @@ def launch(app):
 
 def open_path(path):
     subprocess.Popen(["open", path])
+
+
+def settings_folder():
+    return os.path.expanduser("~/Library/Application Support/Ghost")
 
 
 def shell_command(command):
@@ -779,6 +793,12 @@ class GhostDockView(AppKit.NSView):
     def mouseUp_(self, event):
         self.note(2)
 
+    def rightMouseDown_(self, event):
+        pass
+
+    def rightMouseUp_(self, event):
+        self.note(3)
+
     @objc.python_method
     def note(self, kind):
         x, y = cursor()
@@ -791,11 +811,11 @@ class Surface:
     hidden_from_capture = HIDES
     buttons = None  # the Tk window on the dock whose widgets can be clicked
 
-    def __init__(self, root, w, h, press, drag, release):
+    def __init__(self, root, w, h, press, drag, release, menu):
         self.size = w, h
         self.view = GhostDockView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
         self.view.waiting = []
-        self.handlers = press, drag, release
+        self.handlers = press, drag, release, menu
         self.win = _clear_window(0, 0, w, h, self.view)
         self.win.setSharingType_(0)
         self.passing = False
@@ -811,7 +831,7 @@ class Surface:
         waiting, self.view.waiting = self.view.waiting, []
         for kind, event in waiting:
             widget = self.widget_at(event.x_root, event.y_root)
-            if not widget:
+            if not widget or kind == 3:
                 self.handlers[kind](event)
             elif kind != 1:
                 widget.event_generate("<ButtonPress-1>" if kind == 0 else "<ButtonRelease-1>",

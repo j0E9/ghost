@@ -27,7 +27,8 @@ def aloud(text, most=700):
 
 
 class Speaker:
-    def __init__(self):
+    def __init__(self, voice=lambda: ()):
+        self.voice = voice  # gives what synthesize() needs besides the text
         self.stop = threading.Event()
         self.talking = 0  # sentences being prepared or spoken
         self.ended = 0.0
@@ -52,7 +53,7 @@ class Speaker:
     def _run(self, text, stop, then):
         try:
             if re.search(r"\w", text):
-                self._play(system.synthesize(text), stop)
+                self._play(system.synthesize(text, *self.voice()), stop)
         except Exception as e:  # no voice or no speakers: the words are on the screen as well
             print("Could not speak:", e)
         finally:

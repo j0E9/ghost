@@ -4,6 +4,7 @@ pillow
 psutil
 send2trash
 faster-whisper
+keyring
 sounddevice
 winrt-runtime; sys_platform == "win32"
 winrt-Windows.Foundation; sys_platform == "win32"

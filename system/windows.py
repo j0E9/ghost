@@ -417,7 +417,14 @@ def button_down():
 
 
 # ---- Voice and connected devices ------------------------------------------
-def synthesize(text):
+def voices():
+    """The English voices of this computer: [(what to pass to synthesize, name to show)]"""
+    from winrt.windows.media.speechsynthesis import SpeechSynthesizer
+    return [(v.display_name, f"{v.display_name.removeprefix('Microsoft ')} ({v.language})")
+            for v in SpeechSynthesizer.all_voices if v.language.startswith("en")]
+
+
+def synthesize(text, chosen="", speed=1.0):
     """The spoken text as the bytes of a .wav file."""
     from winrt.windows.media.speechsynthesis import SpeechSynthesizer
     from winrt.windows.storage.streams import DataReader
@@ -425,6 +432,8 @@ def synthesize(text):
     english = [v for v in SpeechSynthesizer.all_voices if v.language.startswith("en")]
     if english and not voice.voice.language.startswith("en"):
         voice.voice = english[0]
+    voice.voice = next((v for v in english if v.display_name == chosen), voice.voice)
+    voice.options.speaking_rate = speed
     stream = voice.synthesize_text_to_stream_async(text).get()
     reader = DataReader(stream.get_input_stream_at(0))
     reader.load_async(stream.size).get()
@@ -492,6 +501,10 @@ def launch(app):
 
 def open_path(path):
     os.startfile(path)
+
+
+def settings_folder():
+    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~\\AppData\\Roaming"), "Ghost")
 
 
 def shell_command(command):
@@ -609,7 +622,7 @@ def make_ink(root, x, y, w, h):
 class Surface:
     """A per-pixel transparent window for the dock. Clicks outside the picture pass by."""
 
-    def __init__(self, root, w, h, press, drag, release):
+    def __init__(self, root, w, h, press, drag, release, menu):
         self.size = w, h
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
@@ -629,6 +642,7 @@ class Surface:
         self.win.bind("<ButtonPress-1>", press)
         self.win.bind("<B1-Motion>", drag)
         self.win.bind("<ButtonRelease-1>", release)
+        self.win.bind("<ButtonRelease-3>", menu)
 
     def place(self, x, y):
         self.win.geometry("{}x{}+{}+{}".format(*self.size, x, y))
