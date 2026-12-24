@@ -27,7 +27,7 @@ import timers
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, play your music and make playlists, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, watch a film with you so you can ask what just happened, play your music and make playlists, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
@@ -177,6 +177,11 @@ def parse(text, spoken=False):
     if found := fits(rf"read (?:out )?(?:my |the |this )?(screen|window|page|it|this){ALOUD}"
                      rf"|read (?:out )?(?:my |the |this )?(screen|window|page|it|this) out"):
         return Command("aloud_" + ("screen" if (found[1] or found[2]) == "screen" else "window"), None, True)
+    if fits(r"(?:(?:come and |let's )?watch|start watching) (?:this |it |the (?:movie|film|show|video) |this (?:movie|film|show|video) )?"
+            r"with me|start watching"):
+        return Command("watch", True, True)
+    if fits(r"(?:you can )?stop watching(?: (?:with me|this|it|the (?:movie|film|show|video)))?|stop watching with me"):
+        return Command("watch", False, True)
     if fits(r"(?:flip|toss) a coin|heads or tails"):
         return Command("chance", "coin", True)
     if found := fits(r"roll (?:a |the |one |(\d|two|three) )?(?:die|dice)"):
@@ -403,6 +408,8 @@ def run(command, desktop, ui):
         return HELP
     if name == "note":
         return notes.run(*arg, ui.approve)
+    if name == "watch":
+        return ui.watch(arg)
     if name == "music":
         note = music.run(arg, KINDS["song"], desktop.check)
         if note is None:
