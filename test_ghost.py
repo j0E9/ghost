@@ -426,7 +426,7 @@ class FindAndReadTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.home = folder.name
+        self.home = os.path.realpath(folder.name)  # macOS /var is /private/var, Windows has short names
         os.mkdir(os.path.join(self.home, "Matrix extras.mkv"))  # a folder, never opened as a film
         for name in ("The.Matrix.1999.mkv", "matrix notes.txt", "Budget 2026.xlsx", "Paris beach.jpg"):
             with open(os.path.join(self.home, name), "w", encoding="utf-8") as f:
