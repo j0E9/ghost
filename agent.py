@@ -13,6 +13,7 @@ import model3d
 import settings
 import shell
 import system
+import timers
 from control import Stopped, open_target
 
 PATHS = "Full path, or one that starts with ~ or with Desktop, Documents, Downloads, Pictures, Music or Videos"
@@ -489,10 +490,24 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "set_timer",
+        "description": "Only when the user requests a timer or reminder. It rings locally while Ghost is open. "
+                       "Use an empty label for a plain timer. It cannot run actions.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "seconds": {"type": "integer", "minimum": 1, "maximum": timers.MOST},
+                "label": {"type": "string", "maxLength": 200},
+            },
+            "required": ["seconds", "label"],
+            "additionalProperties": False,
+        },
+    },
     {"type": "computer_toolset_20260801"},
 ]
 
-STATUS = {"show_links": "Showing matches", "show_pictures": "Finding pictures", "type": "Typing", "key": "Pressing keys", "hold_key": "Pressing keys", "scroll": "Scrolling",
+STATUS = {"set_timer": "Setting a timer", "show_links": "Showing matches", "show_pictures": "Finding pictures", "type": "Typing", "key": "Pressing keys", "hold_key": "Pressing keys", "scroll": "Scrolling",
           "wait": "Waiting", "screenshot": "Looking", "zoom": "Looking closer", "draw": "Drawing",
           "select_monitor": "Looking at the other screen", "ask_permission": "Waiting for you",
           "read_text": "Reading", "copy_text": "Copying", "list_folder": "Looking in a folder",
@@ -503,7 +518,7 @@ STATUS = {"show_links": "Showing matches", "show_pictures": "Finding pictures", 
           "point": "Showing you", "list_devices": "Checking what is connected", "design_3d": "Designing",
           "export_3d": "Saving your design", "print_file": "Printing", "move_window": "Moving a window"}
 # These leave the screen as it was, so there is nothing new to show Claude.
-PASSIVE = {"show_links", "show_pictures", "screenshot", "zoom", "read_text", "copy_text", "cursor_position", "list_folder", "find_files", "read_file",
+PASSIVE = {"set_timer", "show_links", "show_pictures", "screenshot", "zoom", "read_text", "copy_text", "cursor_position", "list_folder", "find_files", "read_file",
            "write_file", "move_files", "delete_files", "system_info", "list_windows", "list_devices", "design_3d", "export_3d", "print_file"}
 
 
@@ -671,6 +686,13 @@ class Agent:
             return self.ui.show_links(card_text(args["title"], 100), link_items(args["items"]))
         if name == "show_pictures":
             return self.ui.show_pictures(card_text(args["query"], 80))
+        if name == "set_timer":
+            seconds, label = args.get("seconds"), args.get("label", "")
+            if type(seconds) is not int or not 1 <= seconds <= timers.MOST:
+                raise ValueError("Choose a whole number of seconds from 1 to 86400")
+            if not isinstance(label, str) or len(label) > 200:
+                raise ValueError("Use a reminder of at most 200 characters")
+            return timers.add(seconds, label.strip())
         if name == "draw":
             self.ui.draw(args["items"], self.desktop)
             return "Drawn"
