@@ -452,7 +452,13 @@ def run(command, desktop, ui):
             if not command or command.name.startswith("routine"):
                 done.append(f'I skipped "{step}"')
                 continue
-            done.append(run(command, desktop, ui))
+            try:
+                done.append(run(command, desktop, ui))
+            except NotMine as e:
+                # A routine only runs built-ins, so never hand the rest to Claude:
+                # the steps already done would be repeated.
+                done.append(f'I stopped at "{step}": {e}' if str(e) else f'I stopped at "{step}"')
+                break
             desktop.sleep(0.8)  # let an app that was just opened come up
         return ". ".join(done) or "That routine is empty"
     if name == "timer":
