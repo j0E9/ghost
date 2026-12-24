@@ -63,6 +63,7 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Take a screenshot" | Saves this monitor to Screenshots in your Pictures folder |
 | "Read my screen", "copy this window" | Shows or copies the exact words (OCR), without explaining them |
 | "Google pizza near me", "search YouTube for ..." | Opens the search in your browser |
+| "Calculate 15 plus 8", "what's 12 divided by 5", "convert 2 miles to km", "100 f in c" | Does simple sums (one operator) and converts length, weight and temperature |
 | "Where is the save button?", "point at Downloads" | Points at those words, if they are on the screen exactly once |
 | "Talk to me", "be quiet" | Answers out loud always, or never, until you restart Ghost |
 | "What time is it?", "what's the date?", "clear the drawings", "help" | Answers or does it |
@@ -183,6 +184,7 @@ On a Mac, Alt is the Option key.
 - `ghost.py`: start here. Hotkeys, requests and drawing.
 - `dock.py`: the logo and the animated dock.
 - `commands.py`: the built-in commands that need no AI.
+- `quick_math.py`: simple sums and unit conversions.
 - `agent.py`: the AI loop and its instructions.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
 - `files.py`: working with files, and the rules for what needs your OK.
@@ -192,7 +194,7 @@ On a Mac, Alt is the Option key.
 - `reader.py`: reads text on the screen (OCR).
 - `voice.py`: the microphone, the wake phrase and speech to text.
 - `system/`: everything that differs between Windows, macOS and Linux.
-- `test_ghost.py`, `test_abilities.py`, `test_jarvis.py`: quick tests (`python -m unittest`).
+- `test_ghost.py`, `test_abilities.py`, `test_jarvis.py`, `test_quick_math.py`: quick tests (`python -m unittest`).
 - `test_desktop.py`: drives the whole app on a real desktop. Set `GHOST_DESKTOP=1` to run it; it
   uses the mouse and keyboard for a minute, so leave the computer alone meanwhile. GitHub runs both on all three systems.
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.
