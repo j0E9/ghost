@@ -2,6 +2,7 @@
 
 import json
 import os
+import queue
 import tempfile
 import unittest
 from types import SimpleNamespace as NS
@@ -171,6 +172,18 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(ghost.Ghost.earlier(app), [("a", "b")])
         settings.change("remember", False)
         self.assertEqual((ghost.Ghost.earlier(app), app.past), ([], []))
+
+    def test_speech_model(self):
+        app = mock.Mock(downloading=False, task=None, q=queue.Queue(), ears=mock.Mock(running=False))
+        app.dock.kind = "rest"
+        app.speech_arrived = lambda problem: ghost.Ghost.speech_arrived(app, problem)
+        for result, listens in ((OSError("offline"), 0), (None, 1)):
+            with mock.patch.object(ghost, "download", mock.Mock(side_effect=result)) as fetch:
+                ghost.Ghost.download_speech(app)
+                ghost.Ghost.download_speech(app)  # a second click changes nothing
+                app.q.get(timeout=5)[1]()
+                fetch.assert_called_once()
+            self.assertEqual((app.ears.start.call_count, app.downloading), (listens, False))
 
     def test_other_settings_leave_the_microphone_alone(self):
         ears = mock.Mock(running=False)  # turned off with the shortcut

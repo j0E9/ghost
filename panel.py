@@ -9,6 +9,7 @@ import tkinter as tk
 import control
 import settings
 import system
+import voice
 from dock import BODY, CALM, DIM, TEXT, button
 
 FIELD = "#20222d"
@@ -23,6 +24,7 @@ class Panel:
         self.px = app.dock.px
         self.signed_in = "?"  # until the password store has answered
         self.voices = [("", "Automatic")]
+        self.speech = True  # is the speech model here?
         self.message = ("", DIM)
         self.typing_key = self.sure = None
         self.focus = None
@@ -30,6 +32,7 @@ class Panel:
         app.take_keyboard(self.focus)
         self.later(settings.sign_in, self.got_sign_in)
         self.later(system.voices, self.got_voices)
+        self.later(voice.downloaded, self.got_speech)
 
     def later(self, work, then):
         """Do something slow on another thread, then continue here if the panel is still open."""
@@ -51,6 +54,15 @@ class Panel:
             self.voices = [("", "Automatic"), *found]
         if self.tab == "voice":
             self.show()
+
+    def got_speech(self, here):
+        self.speech = here is True
+        if self.tab == "voice":
+            self.show()
+
+    def speech_arrived(self, problem):
+        self.speech = not problem
+        self.say(problem or "I can hear you now", BAD if problem else GOOD)
 
     # -- building blocks --
     def build(self, frame):
@@ -213,6 +225,13 @@ class Panel:
     # -- Voice --
     def tab_voice(self, page):
         self.choose(page, "\u201cHey Ghost\u201d", "mic", [(True, "Listen"), (False, "Microphone off")])
+        if not self.speech:
+            row = self.row(page, "")
+            if self.app.downloading:
+                self.app.label(row, "Downloading. This can take a few minutes; you can close this.", 9, GOOD).pack(side="left")
+            else:
+                self.button(row, "Download speech model", self.download, True)
+                self.app.label(row, "484 MB, once. I need it to hear you.", 9, DIM).pack(side="left", padx=self.px(4))
         self.choose(page, "Answer aloud", "talk", [("asked", "When I speak"), ("always", "Always"), ("never", "Never")])
         row = self.row(page, "Voice")
         names = [name for name, _ in self.voices]
@@ -228,6 +247,10 @@ class Panel:
         self.choose(page, "Speed", "speed", [(0.8, "Slow"), (1.0, "Normal"), (1.3, "Fast")])
         note = self.row(page, "")
         self.app.label(note, f"{system.CHORD}+M turns the microphone off and on at any time.", 9, DIM).pack(side="left")
+
+    def download(self):
+        self.app.download_speech()
+        self.show()
 
     # -- More --
     def tab_more(self, page):

@@ -1,0 +1,93 @@
+# Packs Ghost as an app for each system. A tag such as v0.1.0 also puts the results on the Releases page.
+name: Builds
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["feature/build*"]
+  pull_request:
+    paths: [Ghost.spec, launch.py, requirements.txt, .github/workflows/build.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Windows-x64, os: windows-latest, file: Ghost-Windows-x64.zip}
+          - {name: macOS-AppleSilicon, os: macos-15, file: Ghost-macOS-AppleSilicon.dmg}
+          - {name: macOS-Intel, os: macos-15-intel, file: Ghost-macOS-Intel.dmg}
+          - {name: Linux-x64, os: ubuntu-22.04, file: Ghost-Linux-x64.tar.gz}  # an old one, so that it runs on newer ones too
+    defaults:
+      run:
+        shell: bash
+    env:
+      GHOST_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Linux programs Ghost uses
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb openbox dbus-x11 tesseract-ocr libportaudio2 espeak-ng fonts-dejavu-core
+      - run: python -m pip install -q -r requirements.txt pyinstaller
+      - name: Pack
+        run: python -m PyInstaller --noconfirm --log-level WARN Ghost.spec
+      - name: Try the packed app
+        timeout-minutes: 4
+        run: |
+          case "$RUNNER_OS" in
+            Windows) dist/Ghost/Ghost.exe --check check.txt && ok=1 ;;
+            macOS) codesign --verify --deep dist/Ghost.app && dist/Ghost.app/Contents/MacOS/Ghost --check check.txt && ok=1 ;;
+            Linux) xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session bash -c 'openbox & sleep 2; dist/Ghost/Ghost --check check.txt' && ok=1 ;;
+          esac
+          cat check.txt
+          test "$ok" = 1
+      - name: Wrap up
+        run: |
+          case "$RUNNER_OS" in
+            Windows) (cd dist && 7z a -bd -mx=7 "../${{ matrix.file }}" Ghost) ;;
+            macOS)
+              mkdir disk && mv dist/Ghost.app disk/ && ln -s /Applications disk/Applications
+              hdiutil create -volname Ghost -srcfolder disk -format UDZO "${{ matrix.file }}" ;;
+            Linux) tar -czf "${{ matrix.file }}" -C dist Ghost ;;
+          esac
+          ls -lh "${{ matrix.file }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Put on the Releases page
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum Ghost-* > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --prerelease --title "Ghost $GITHUB_REF_NAME" --notes-file .github/release.md
