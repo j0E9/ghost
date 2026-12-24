@@ -14,6 +14,7 @@ from typing import NamedTuple
 from urllib.parse import quote_plus
 
 import control
+import files
 import notes
 import quick_math
 import psutil
@@ -25,11 +26,11 @@ import timers
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'do simple sums and unit conversions, set timers and reminders, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
-HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery"}
+HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery", "find"}
 
 
 class NotMine(Exception):
@@ -41,6 +42,24 @@ class Command(NamedTuple):
     arg: object = None
     quick: bool = False  # harmless if misheard, so it starts almost at once
 
+
+# what the user calls a file -> the endings it may have (None: any file or folder)
+KINDS = {"file": None, "folder": None, "document": {".pdf", ".doc", ".docx", ".odt", ".rtf", ".txt", ".md", ".xls",
+                                                   ".xlsx", ".csv", ".ods", ".ppt", ".pptx", ".odp", ".epub"},
+         "photo": {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".heic", ".tif", ".tiff"},
+         "video": {".mp4", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".m4v"},
+         "song": {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".wma", ".aac"}}
+KIND_WORDS = {"picture": "photo", "image": "photo", "movie": "video", "film": "video", "track": "song",
+              "music": "song", "pdf": "document"}
+_KIND = r"(?P<k>file|folder|document|photo|picture|image|video|movie|film|song|track|pdf)s?"
+_WHERE = r"(?: (?:on|in) (?:my |this |the )?(?:computer|pc|laptop|files|system|drive))?"
+FIND = [rf"(?:find|search for|look for|locate|where(?:'s| is| are)) (?:my |the |a |an )?{_KIND} (?:called |named |about )?(?P<q>.+?){_WHERE}",
+        rf"(?:find|search for|look for|locate|where(?:'s| is| are)) (?:my |the |a |an )?(?P<q>.+?) {_KIND}{_WHERE}"]
+_AND_OPEN = rf"{_WHERE} and (?:open|play|show|watch) (?:it|them)"
+OPEN = [rf"(?:open|play|watch|show me|find and open) (?:my |the |a |an )?{_KIND} (?:called |named )?(?P<q>.+?){_WHERE}",
+        rf"(?:find|search for|look for) (?:my |the |a |an )?{_KIND} (?:called |named )?(?P<q>.+?){_AND_OPEN}",
+        rf"(?:find|search for|look for) (?:my |the |a |an )?(?P<q>.+?) {_KIND}{_AND_OPEN}"]
+ALOUD = r"(?: out loud| aloud| to me| for me)"
 
 NUMBERS = {w: i for i, w in enumerate("one two three four five six seven eight nine ten".split(), 1)}
 NUMBERS.update(once=1, twice=2)
@@ -141,6 +160,20 @@ def parse(text, spoken=False):
         return Command("routine_run" if found[0] == "run" else "routine", found)
     if found := notes.parse(low, said):
         return Command("note", found, quick=found[0] in ("read", "add"))
+    for patterns, action in ((OPEN, "open"), (FIND, "find")):
+        for pattern in patterns:
+            found = fits(pattern)
+            # A plain name only: "the file I saved yesterday in Word" needs Claude.
+            if found and len(found["q"].split()) <= 5 and not re.search(
+                    r"\b(?:i|that|which|with|in|and|then|to|for|yesterday|today|last|recent|latest|newest)\b", found["q"]) \
+                    and not set(found["q"].split()) <= {"my", "the", "all", "folder", "folders", *KINDS, *KIND_WORDS}:
+                kind = KIND_WORDS.get(found["k"], found["k"])
+                return Command("find", (action, kind, found["q"]), action == "find")
+    if found := fits(rf"read (?:me )?(?:the |my )?(?:file|document) (?:called |named )?(.+?){ALOUD}?"):
+        return Command("read_file", found[1])
+    if found := fits(rf"read (?:out )?(?:my |the |this )?(screen|window|page|it|this){ALOUD}"
+                     rf"|read (?:out )?(?:my |the |this )?(screen|window|page|it|this) out"):
+        return Command("aloud_" + ("screen" if (found[1] or found[2]) == "screen" else "window"), None, True)
     if fits(r"(?:flip|toss) a coin|heads or tails"):
         return Command("chance", "coin", True)
     if found := fits(r"roll (?:a |the |one |(\d|two|three) )?(?:die|dice)"):
@@ -265,6 +298,55 @@ def point_at(words, desktop, ui):
     return "Here it is"
 
 
+def words_of(query):
+    """What to look for in file names: "the matrix" -> "matrix", but "the end" stays."""
+    words = [w for w in re.split(r"[\s._-]+", query.lower()) if w]
+    useful = [w for w in words if w not in ("the", "a", "an", "of", "my", "from", "called", "named", "about")]
+    return " ".join(useful or words)
+
+
+def locate(kind, query, desktop):
+    found, complete = files.find_paths(words_of(query), "", desktop.check, 10, KINDS[kind])
+    return [p for p in found if kind != "folder" or os.path.isdir(p)], complete
+
+
+def find(action, kind, query, desktop, ui):
+    """Find files by name on this computer, and open the newest with "open"."""
+    found, complete = locate(kind, query, desktop)
+    what = "file" if kind == "file" else kind
+    if not found:
+        if action == "open" and kind in ("video", "song"):
+            raise NotMine(f"There's no {what} called {query} on this computer")  # Claude can look online
+        return f"I couldn't find a {what} called {query}" + ("" if complete else ". I didn't have time to look everywhere")
+
+    def ask(question, detail=""):
+        if not ui.approve(question, detail):
+            raise PermissionError("Okay, I left it alone")
+    if action == "open":
+        note = files.open_file(found[0], ask)
+        return note + (f". There are {len(found) - 1} more like it" if len(found) > 1 else "")
+    shown = "; ".join(files.short(p) for p in found[:5])
+    more = f" and {len(found) - 5} more" if len(found) > 5 else ""
+    return f"Found {len(found)}: {shown}{more}. Say \"open the {what} {query}\" to open the newest"
+
+
+def read_file(query, desktop, ui):
+    """Read a text file out loud."""
+    found, _ = locate("document", query, desktop)
+    if not found:
+        raise NotMine(f"There's no document called {query} on this computer")
+
+    def ask(question, detail=""):
+        if not ui.approve("Read this private file out loud?", detail):
+            raise PermissionError("Okay, I left it alone")
+    try:
+        text = files.read(found[0], 0, ask).split("\n\n[There is more.")[0]
+    except ValueError as e:
+        raise NotMine(str(e)) from None  # a PDF or Word file: Claude can open it and look
+    ui.read_aloud(text)
+    return f"Reading {files.short(found[0])} out loud. Say \"stop\" to end it"
+
+
 def routine(kind, what):
     """Make, forget or list routines. Returns the note for the user."""
     saved = routines.load()
@@ -314,6 +396,10 @@ def run(command, desktop, ui):
         return HELP
     if name == "note":
         return notes.run(*arg, ui.approve)
+    if name == "find":
+        return find(*arg, desktop, ui)
+    if name == "read_file":
+        return read_file(arg, desktop, ui)
     if name == "chance":
         if arg == "coin":
             return random.choice(["Heads", "Tails"])
@@ -409,13 +495,17 @@ def run(command, desktop, ui):
         path = os.path.join(folder, time.strftime("Ghost %Y-%m-%d %H.%M.%S.png"))
         control.grab(screen).save(path)
         return "Saved to Pictures, Screenshots: " + os.path.basename(path)
-    if name in ("read_screen", "read_window", "copy_screen", "copy_window"):
+    if name in ("read_screen", "read_window", "copy_screen", "copy_window", "aloud_screen", "aloud_window"):
         action, what = name.split("_")
         area = screen if what == "screen" else window_area(front_window(), desktop)
         text = "\n".join(line.text for line in reader.read(control.grab(area)))
         desktop.check()
         if not text:
             return "I couldn't find any text there"
+        if action == "aloud":
+            ui.read_aloud(text)
+            words = len(text.split())
+            return f'Reading {words} word{"s" * (words != 1)} out loud. Say "stop" to end it'
         if action == "copy":
             ui.copy(text)
             words = len(text.split())

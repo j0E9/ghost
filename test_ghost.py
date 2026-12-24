@@ -12,6 +12,7 @@ import agent
 import commands
 import control
 import system
+import files
 import notes
 import routines
 import tempfile
@@ -408,6 +409,43 @@ class NotesAndRoutinesTest(unittest.TestCase):
         battery = NS(percent=41.6, power_plugged=False, secsleft=5400)
         with mock.patch.object(commands.psutil, "sensors_battery", return_value=battery):
             self.assertEqual(self.say("what's my battery level"), "Battery at 42%, on battery, about 1 hour 30 minutes left")
+
+
+class FindAndReadTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = folder.name
+        for name in ("The.Matrix.1999.mkv", "matrix notes.txt", "Budget 2026.xlsx", "Paris beach.jpg"):
+            with open(os.path.join(self.home, name), "w", encoding="utf-8") as f:
+                f.write("Hello from the notes")
+        for patch in (mock.patch.object(files, "HOME", self.home),
+                      mock.patch.object(system, "user_folders", return_value={}),
+                      mock.patch.object(system, "open_path")):
+            self.opened = patch.start()
+            self.addCleanup(patch.stop)
+        self.ui, self.desktop = mock.Mock(), mock.Mock()
+
+    def say(self, text):
+        return commands.run(commands.parse(text, spoken=True), self.desktop, self.ui)
+
+    def test_find_and_open(self):
+        self.assertIn("Found 1: ", self.say("find the matrix movie"))
+        self.assertIn("Budget 2026.xlsx", self.say("where is my budget file?"))
+        self.assertIn("Paris beach.jpg", self.say("find my photos from Paris"))
+        self.assertEqual(self.say("find my file called taxes"), "I couldn't find a file called taxes")
+        self.assertTrue(self.say("open the movie The Matrix").startswith("Opened "))
+        self.opened.assert_called_once_with(os.path.join(self.home, "The.Matrix.1999.mkv"))
+        with self.assertRaises(commands.NotMine):  # Claude may find it online
+            self.say("play the movie Inception")
+        for text in ("open the file I saved yesterday in Word", "find my files", "find the cheapest flight"):
+            self.assertIsNone(commands.parse(text), text)
+
+    def test_read_out_loud(self):
+        self.assertTrue(self.say("read the file matrix notes out loud").startswith("Reading "))
+        self.ui.read_aloud.assert_called_once_with("Hello from the notes")
+        self.assertEqual(commands.parse("read my screen out loud").name, "aloud_screen")
+        self.assertEqual(commands.parse("read this to me").name, "aloud_window")
 
 
 class VoiceTest(unittest.TestCase):
