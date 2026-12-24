@@ -12,7 +12,11 @@ import agent
 import commands
 import control
 import system
+import notes
+import routines
+import tempfile
 import timers
+import os
 from control import Desktop, Stopped
 from voice import Segmenter, interpret
 
@@ -343,6 +347,67 @@ class TimerTest(unittest.TestCase):
                              "Cancelled 2 timers")
             self.assertEqual(timers.left(), "No timers are running")
         ring.assert_not_called()
+
+
+class NotesAndRoutinesTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for patch in (mock.patch.object(notes, "folder", folder.name),
+                      mock.patch.object(routines, "file", os.path.join(folder.name, "routines.json")),
+                      mock.patch.object(control, "open_target", return_value="Opened"),
+                      mock.patch.object(commands, "open_app", return_value="Opened Notepad")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.ui, self.desktop = mock.Mock(), mock.Mock()
+
+    def say(self, text):
+        command = commands.parse(text, spoken=True)
+        return command and commands.run(command, self.desktop, self.ui)
+
+    def test_notes_and_lists(self):
+        self.assertEqual(self.say("Take a note that the Plumber comes at 3."), "Added to your notes")
+        self.assertEqual(self.say("Add Milk to my shopping list"), "Added Milk to your shopping list")
+        self.say("put eggs on the shopping list")
+        self.assertEqual(self.say("What's on my shopping list?"), "In your shopping list: Milk; eggs")
+        self.assertEqual(self.say("read my notes"), "In your notes: the Plumber comes at 3")
+        self.assertEqual(self.say("remove milk from my shopping list"), "Removed milk from your shopping list")
+        self.assertEqual(self.say("remove tea from my shopping list"), "I couldn't find tea in your shopping list")
+        self.ui.approve.return_value = False
+        with self.assertRaises(PermissionError):
+            self.say("clear my shopping list")
+        self.ui.approve.return_value = True
+        self.assertEqual(self.say("clear my shopping list"), "Cleared your shopping list")
+        self.assertEqual(notes.items("shopping"), [])
+        self.assertIsNone(commands.parse("put this on the list"))
+
+    def test_routines(self):
+        self.assertIn('when you say "good morning"', self.say(
+            "When I say good morning, open Notepad, then flip a coin and then read my notes"))
+        self.assertEqual(routines.steps("good morning"), ["open Notepad", "flip a coin", "read my notes"])
+        self.assertTrue(self.say("Good morning!").startswith("Opened Notepad. "))
+        self.assertIn("good morning", self.say("what are my routines"))
+        self.assertIn("already means", self.say("when I say open Notepad, flip a coin"))
+        self.assertIn("can't do", self.say("when I say tea time, set a timer for 4 minutes, then make me tea"))
+        self.say("When I say greeting, type Hello World")
+        self.say("when I say sign off, tell me the time, then type Best, Sam Jones")
+        self.assertEqual(routines.steps("greeting"), ["type Hello World"])
+        self.assertEqual(routines.steps("sign off"), ["tell me the time", "type Best, Sam Jones"])
+        self.say("When I say hi, flip a coin, then type Hello, World")
+        self.assertEqual(routines.steps("hi"), ["flip a coin", "type Hello, World"])
+        self.assertEqual(notes.original("Hi, Bob and Ann", "hi bob and ann", 3, 14), "Bob and Ann")
+        self.assertEqual(self.say("forget good morning"), 'Forgot "good morning"')
+        self.assertIsNone(commands.parse("good morning"))
+
+    def test_chance_and_battery(self):
+        self.assertIn(self.say("flip a coin"), ("Heads", "Tails"))
+        self.assertTrue(1 <= int(self.say("pick a number between 10 and 1")) <= 10)
+        self.assertRegex(self.say("roll two dice"), r"^You rolled \d, \d: \d+$")
+        with mock.patch.object(commands.psutil, "sensors_battery", return_value=None):
+            self.assertEqual(self.say("how much battery is left?"), "This computer has no battery")
+        battery = NS(percent=41.6, power_plugged=False, secsleft=5400)
+        with mock.patch.object(commands.psutil, "sensors_battery", return_value=battery):
+            self.assertEqual(self.say("what's my battery level"), "Battery at 42%, on battery, about 1 hour 30 minutes left")
 
 
 class VoiceTest(unittest.TestCase):
