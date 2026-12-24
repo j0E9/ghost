@@ -299,6 +299,8 @@ class TimerTest(unittest.TestCase):
             ("set a 3 minute timer for tea", ("add", (180, "tea"))),
             ("Remind me in 10 minutes to take the tea out", ("add", (600, "take the tea out"))),
             ("remind me to call mum in half an hour", ("add", (1800, "call mum"))),
+            ("remind me inspect the tea in 4 minutes", ("add", (240, "inspect the tea"))),
+            ("remind me in 5 minutes", ("add", (300, ""))),
             ("set a timer for two and a half minutes", ("add", (150, ""))),
             ("timer for an hour and a half", ("add", (5400, ""))),
             ("set a timer for 1 minute 30 seconds", ("add", (90, ""))),
@@ -322,6 +324,15 @@ class TimerTest(unittest.TestCase):
             self.assertTrue(rang.wait(2))
         self.assertEqual(notes, ["Reminder: Take the tea out"])
         self.assertEqual(timers.left(), "No timers are running")
+
+    def test_cancelling_by_voice(self):
+        # Idle, it is a request; busy or talking, "cancel" stops Ghost and leaves the timers alone.
+        for text in ["Hey Ghost, cancel the timer.", "Hey Ghost, stop the timer"]:
+            kind, request = interpret(text, "idle")
+            self.assertEqual((kind, commands.parse(request, spoken=True).arg), ("ask", ("cancel", None)))
+            self.assertEqual(interpret(text, "busy"), ("stop", ""))
+        self.assertEqual(commands.parse(interpret("cancel my timers", "awake")[1], spoken=True).arg,
+                         ("cancel", None))
 
     def test_list_and_cancel(self):
         with mock.patch.object(timers, "on_ring") as ring:
