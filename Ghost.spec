@@ -6,7 +6,8 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 version = os.environ.get("GHOST_VERSION", "0.0.0").lstrip("v")
-hidden = collect_submodules("keyring.backends")
+# Pillow asks for its link to Tk only when the first picture is shown, which PyInstaller cannot see.
+hidden = collect_submodules("keyring.backends") + ["PIL._tkinter_finder"]
 if sys.platform == "win32":
     hidden += collect_submodules("winrt")
 
