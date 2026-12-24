@@ -741,6 +741,7 @@ class Ghost(ScreenDraw):
                 self.label(f, f"\u201c{text}\u201d", 12).pack(anchor="w")
                 self.label(f, f'Say "stop" or press {system.CHORD}+X to cancel', 9, DIM).pack(anchor="w")
             self.dock.show("heard", build)
+            self.prioritize()  # a misheard request must be seen in time to stop it
         else:
             self.show_status("On it" if command else "Thinking")
         task = self.task

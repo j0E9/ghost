@@ -603,6 +603,14 @@ class NaturalWakeTest(unittest.TestCase):
             app.submit.assert_called_with("and scroll down", spoken=True)
             self.assertEqual(app.turns, 1)
 
+    def test_what_was_heard_is_always_shown(self):
+        ghost, app = self.app()
+        with mock.patch.object(ghost, "Task"), mock.patch.object(ghost.system, "cannot_control", return_value=None):
+            ghost.Ghost.submit(app, "open Notepad", spoken=True)
+        app.dock.show.assert_called_once()
+        self.assertEqual(app.dock.show.call_args.args[0], "heard")
+        app.prioritize.assert_called_once()
+
     def test_only_a_call_by_name_pushes_the_dock_forward(self):
         ghost, app = self.app()
         app.get_ready.return_value = True

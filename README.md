@@ -87,6 +87,9 @@ Call Ghost by its name, the way you'd call a person: "Hey Ghost, open Notepad", 
 time is it?", "OK Ghost", or "open my email, Ghost". You can give it another name in the settings.
 Ghost shows what it heard for a moment before it starts, so you can stop it if it misheard.
 
+- **Out of your way.** While Ghost works or talks, its card fades away when it would cover the app
+  you're using, when the mouse comes near, or while you type. Questions that need your OK, reminders,
+  what it heard you say, and answers it doesn't say out loud always show.
 - **No need to repeat the name.** Once you've called it, just go on talking: "and now scroll down",
   "read that out loud". Ghost keeps listening until you've been quiet for a minute (20 seconds to 10
   minutes in the settings), or until you say "that's all", "thanks" or "go to sleep". To keep a TV
