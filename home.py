@@ -4,6 +4,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
+import secure
 import settings
 
 SWITCHES = {"light", "switch", "fan", "input_boolean"}
@@ -19,12 +20,12 @@ def request(url, token, path, data=None):
                 or target.query or target.fragment or "\\" in url):
             raise ValueError
         if target.scheme == "https":
-            client = http.client.HTTPSConnection
+            conn = http.client.HTTPSConnection(target.hostname, target.port, timeout=8, context=secure.context())
         elif target.scheme == "http" and target.hostname in ("127.0.0.1", "::1", "localhost"):
-            client = http.client.HTTPConnection
+            conn = http.client.HTTPConnection(target.hostname, target.port, timeout=8)
         else:
             raise ValueError
-        conn = client(target.hostname, target.port, timeout=8)
+
     except ValueError:
         raise ValueError("Use a Home Assistant HTTPS base URL or HTTP on localhost.") from None
     try:

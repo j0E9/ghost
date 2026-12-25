@@ -66,3 +66,9 @@ class HomeTest(unittest.TestCase):
             self.run_home("list")
         self.conn.request.assert_called_once()
         self.conn.close.assert_called_once()
+
+    @patch("home.secure.context")
+    def test_https_uses_system_certificates(self, context):
+        self.response.read.return_value = b"[]"
+        self.run_home("list")
+        self.client.assert_called_once_with("example.invalid", None, timeout=8, context=context.return_value)
