@@ -749,6 +749,8 @@ def fade_window(win, opacity):
     # Shown or not, nothing in between: that needs no compositor. Hidden means off the
     # screen, because an unmapped window cannot have the keyboard.
     if opacity <= 0:
+        if getattr(win, "home", None) is not None:
+            return  # repeated hidden frames must not replace the original position
         win.home = win.geometry().partition("+")[2]
         win.geometry("+-9000+-9000")
     elif getattr(win, "home", None):

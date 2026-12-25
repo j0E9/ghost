@@ -18,6 +18,7 @@ import files
 import notes
 import pictures
 import routines
+import secure
 import tempfile
 import timers
 import watcher
@@ -426,7 +427,7 @@ class FindAndReadTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.home = folder.name
+        self.home = os.path.realpath(folder.name)  # macOS /var is /private/var, Windows has short names
         os.mkdir(os.path.join(self.home, "Matrix extras.mkv"))  # a folder, never opened as a film
         for name in ("The.Matrix.1999.mkv", "matrix notes.txt", "Budget 2026.xlsx", "Paris beach.jpg"):
             with open(os.path.join(self.home, name), "w", encoding="utf-8") as f:
@@ -636,6 +637,18 @@ class NaturalWakeTest(unittest.TestCase):
 
 
 class PicturesAndLinksTest(unittest.TestCase):
+    def test_downloads_check_certificates_with_the_system(self):
+        import ssl
+        context = secure.context()
+        self.assertIs(context, secure.context())
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        answer = mock.MagicMock()
+        answer.__enter__.return_value.read.return_value = b"{}"
+        with mock.patch.object(pictures.urllib.request, "urlopen", return_value=answer) as urlopen:
+            pictures._get("https://commons.wikimedia.org/x")
+        self.assertIs(urlopen.call_args.kwargs["context"], context)
+
     def test_phrases(self):
         for text, thing in [("What does a pangolin look like?", "pangolin"), ("show me pictures of the Eiffel Tower", "eiffel tower"),
                             ("find me a photo of a red panda", "red panda")]:
