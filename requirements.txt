@@ -2,6 +2,7 @@ anthropic
 numpy
 pillow
 psutil
+pyserial
 send2trash
 faster-whisper
 keyring

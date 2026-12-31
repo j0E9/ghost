@@ -14,6 +14,7 @@ from typing import NamedTuple
 from urllib.parse import quote_plus
 
 import control
+import devices
 import files
 import music
 import notes
@@ -28,11 +29,11 @@ import timers
 HELP = ('Without Claude I can: open apps and websites, scroll, press keys, type, copy, paste, '
         'save and undo, change the volume, play or pause, minimise, maximise or close a window, '
         'take a screenshot, read or copy the text on your screen, search Google or YouTube, '
-        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, show you pictures of anything, watch a film with you so you can ask what just happened, play your music and make playlists, keep notes and lists, run your own routines, flip a coin, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
+        'do simple sums and unit conversions, set timers and reminders, find and open your files, read things out loud, show you pictures of anything, watch a film with you so you can ask what just happened, play your music and make playlists, keep notes and lists, run your own routines, flip a coin, list and check connected devices, check the battery and tell the time. Say "settings" to change how I work. Try "open Notepad", "type hello" or "read my screen".')
 
 
 # These work even where Ghost may not control other apps (see system.cannot_control).
-HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery", "find", "music", "pictures"}
+HARMLESS = {"help", "time", "date", "math", "clear", "open", "visit", "media", "talk", "timer", "note", "routine", "chance", "battery", "find", "music", "pictures", "devices"}
 
 
 class NotMine(Exception):
@@ -145,6 +146,82 @@ def parse_type(text, spoken):
     return what
 
 
+def parse_devices(low):
+    """(what to do, with which device) for requests about connected devices, or None."""
+    here = r"(?: (?:connected|plugged in|attached))?(?: (?:to|on) (?:my |this |the )?(?:computer|pc|laptop|mac|network))?"
+    if re.fullmatch(rf"what(?:'s| is| are)(?: connected| plugged in| attached)(?: to (?:my |this |the )?(?:computer|pc|laptop|mac))?"
+                    rf"|what devices are{here}|(?:list|show)(?: me)? (?:my |the |all )?(?:connected )?devices{here}", low):
+        return "list", ""
+    if re.fullmatch(rf"(?:check|scan) (?:my |the |all )?(?:connected )?(?:devices|usb (?:drive|stick)s?){here}"
+                    r"(?: for (?:threats|viruses|malware|problems))?", low):
+        return "check", ""
+    if re.fullmatch(r"forget (?:all )?(?:my |the )?devices", low):
+        return "forget", ""
+    if found := re.fullmatch(r"(stop watching|watch) (?:my |the |this )?(?:home )?network", low):
+        return "network", found[1]
+    if found := re.fullmatch(r"(?:allow|trust) (?:the |my )?(?:device )?(.+)", low):
+        return "allow", found[1]
+    if found := re.fullmatch(r"(?:block|stop using|don't use) (?:the |my )?device (.+)", low):
+        return "block", found[1]
+    return None
+
+
+def about_devices(action, words, desktop, ui):
+    watch = ui.devices
+    if not watch:
+        return 'I\'m not checking devices. Say "settings" and turn on New devices, under More'
+    if action == "network":
+        router = watch.router
+        if not router:
+            return "I can't see a home network here"
+        yes = words == "watch" and ui.approve(*devices.card(router))
+        watch.answer(router, yes)
+        return "I'll tell you when something new joins it" if yes else "Okay, I'm not watching this network"
+    if action == "forget":
+        if not ui.approve("Forget all devices, your answers about them and what I learned?"):
+            return "Okay, I kept them"
+        watch.forget()
+        return "Forgotten. What is connected now counts as yours"
+    if action in ("allow", "block"):
+        try:
+            device = watch.find(words)
+        except ValueError as e:
+            raise NotMine(str(e)) from None
+        if action == "allow":
+            device["trouble"] = devices.judge(device)
+            if not ui.approve(*devices.card(device)):
+                return "Okay, nothing changed"
+        watch.answer(device, action == "allow")
+        return f"I {'can use' if action == 'allow' else 'will not use'} {devices.title(device)}" + (" now" if action == "allow" else "")
+    found = watch.all()
+    if not found:
+        return "I don't see anything connected yet"
+    if action == "list":
+        groups = {}
+        for device in found:
+            groups.setdefault(device["how"], []).append(devices.title(device))
+        return ". ".join(f"{how[0].upper() + how[1:]}: {', '.join(names[:12])}" + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+                         for how, names in groups.items())
+    notes = []
+    for device in found:
+        desktop.check()
+        if device["how"] == "network":
+            ui.status(f"Checking {devices.title(device)}")
+            watch.identify(device)
+        else:
+            device["trouble"] = devices.judge(device)
+        trouble = [text for level, text in device["trouble"] if level == 2 or "keyboard" not in device["does"]]
+        for folder in device.get("folders", []):
+            ui.status(f"Scanning {folder}")
+            clean = system.scan(folder, desktop.check)
+            if clean is False:
+                trouble.insert(0, "Your virus scanner found something on it. Don't open anything on it")
+        if trouble:
+            notes.append(f"{devices.title(device)}: {trouble[0]}")
+    count = f"I checked {len(found)} device{'s' * (len(found) != 1)}"
+    return f"{count}. " + (". ".join(notes[:6]) if notes else "No signs of trouble, though that is not a guarantee")
+
+
 def parse(text, spoken=False):
     text = re.sub(r"^(?:please|can you|could you|would you|will you)\b[\s,]*", "", text.strip(), flags=re.I)
     if re.match(r"type\b", text, re.I):
@@ -198,6 +275,8 @@ def parse(text, spoken=False):
     if fits(r"(?:how much |what(?:'s| is) (?:my |the )?)?battery(?: level| left| life)?(?: is left| do i have(?: left)?)?"
             r"|how(?:'s| is) (?:my |the )?battery|is (?:my |the )?(?:laptop|pc|computer) charging"):
         return Command("battery", None, True)
+    if found := parse_devices(low):
+        return Command("devices", found, found[0] in ("list", "check"))
     if fits(r"help|what can you do|what can i say"):
         return Command("help", quick=True)
     # "Open settings" means those of the computer.
@@ -413,6 +492,8 @@ def run(command, desktop, ui):
 
     if name == "help":
         return HELP
+    if name == "devices":
+        return about_devices(*arg, desktop, ui)
     if name == "note":
         return notes.run(*arg, ui.approve)
     if name == "watch":

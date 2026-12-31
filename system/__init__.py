@@ -11,7 +11,8 @@ windows.py, mac.py and linux.py each provide the same names:
               is_desktop(), fills(), window_action(), show_desktop(), windows(), raise_window(), place_window()
   Input       cursor(), set_cursor(), pin(), unpin(), button(), wheel(), key(), char(),
               needs_shift(), risky_shortcut(), media(), button_down()
-  Devices     voices(), synthesize(), printers(), print_file(), devices(), blender()
+  Devices     voices(), synthesize(), printers(), print_file(), devices(), blender(),
+              connected(), device_folders(), network(), network_name(), scan()
   Apps        installed_apps(), launch(), pictures_folder(), user_folders(), open_path(), shell_command(), settings_folder()
   Overlay     prepare(), Hotkeys, make_ink(), float_window(), fade_window(), style_window(), give_keyboard(), make_glass(), tend(), Surface
 

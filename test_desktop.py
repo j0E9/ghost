@@ -58,6 +58,7 @@ class DesktopTest(unittest.TestCase):
         cls.folder = tempfile.TemporaryDirectory()
         os.environ["GHOST_SETTINGS"] = os.path.join(cls.folder.name, "settings.json")  # not the user's own
         settings.sign_in = lambda: None
+        settings.DEFAULTS["devices"] = False  # a card about a new device would get in the way
         ghost.Ghost.welcome = lambda self: None
         cls.state_file = os.path.join(cls.folder.name, "state.txt")
         script = os.path.join(cls.folder.name, "target.py")

@@ -37,6 +37,9 @@ games, and is kept out of the screenshots Ghost takes.
 - **Use what's connected.** "Put this window on my other monitor", "print notes.txt twice", "what's
   connected to my PC?". Ghost uses monitors and printers directly, and other devices through their app,
   the system settings or a command. It always asks before printing.
+- **Notice new devices.** Plug something into any port (USB, serial, a screen), pair it over Bluetooth, or let it join
+  your home network, and Ghost works out what it is, looks for signs of trouble and asks whether it may use it. See
+  [New devices](#new-devices).
 - **Search the web for you.** "Find me a video about making sourdough", "find a lamp like this one but
   cheaper". Claude searches the web and shows the best matches in Ghost, each with its real website, and asks
   whether one of them is it. Click one to open it, or "None of these".
@@ -86,6 +89,7 @@ These run on your PC at once, with no API key and no cost. Type them, or say "He
 | "Read my screen out loud", "read this to me", "read the file meeting notes out loud" | Reads the words out loud. Say "stop" to end it |
 | "Take a note that the plumber comes at 3", "add milk to my shopping list", "what's on my shopping list?", "remove milk from my shopping list", "open my notes" | Keeps notes and lists as text files in Documents, Ghost. Ghost asks before clearing a list |
 | "When I say good morning, open Gmail, then tell me the time and then read my notes", then just "good morning" | Your own phrase for up to 8 of these commands in a row. "What are my routines?", "forget good morning" |
+| "What's connected to my PC?", "check my devices for threats", "allow Arduino Uno", "block the device Arduino Uno", "watch my network", "stop watching my network", "forget my devices" | Lists, checks and decides about devices. See [New devices](#new-devices) |
 | "Flip a coin", "roll two dice", "pick a number between 1 and 100", "how much battery is left?" | Answers at once |
 | "Where is the save button?", "point at Downloads" | Points at those words, if they are on the screen exactly once |
 | "Talk to me", "be quiet" | Answers out loud always, or never, until you restart Ghost. The settings can make it permanent |
@@ -131,7 +135,7 @@ once and are kept for next time.
 |---|---|
 | Claude | Your API key, the model, how hard it thinks, and after how many steps it gives up |
 | Voice | Whether the microphone is on from the start, when Ghost answers out loud, its voice and speed, and the speech model |
-| More | Whether it remembers earlier requests, where Blender is, and a reset |
+| More | Whether it remembers earlier requests, whether it checks new devices, where Blender is, and a reset |
 
 **Your API key** goes into your computer's own password store: Windows Credential Manager, the macOS Keychain or
 the Linux keyring. It is never written to Ghost's own files or shown again, and Ghost tries it out before saving it. The other settings are in
@@ -139,6 +143,28 @@ the Linux keyring. It is never written to Ghost's own files or shown again, and 
 starts, so Claude never sees it or clicks in it.
 
 "Hey Ghost, open settings" still opens the settings of your computer.
+
+## New devices
+
+What is connected when Ghost starts for the first time counts as yours. After that, anything new gets a card:
+
+1. **What it is:** its name, maker, ID, ports and what it can do.
+2. **Signs of trouble.** For example a "drive" that is also a keyboard, a programmable board that types, a known device that
+   suddenly gained a keyboard, programs on a drive that pretend to be documents, or a network device with Telnet open.
+3. **Yes or No.** Ghost remembers the answer. Without a Yes it won't open files on that drive, print on it or send it anything.
+   Commands are the exception: they show you everything and ask each time, but Ghost can't tell which device they touch.
+
+After a Yes, Microsoft Defender scans a new drive (Windows only; it reports and removes nothing). For devices that aren't self-explanatory,
+Claude looks up the maker and model on the web and Ghost remembers how to use them. That uses your API key, and the card
+says so. Ghost can also send text through a device's serial port or network port and read the answer. It shows you the text
+and asks every time.
+
+**Your network:** on each new network Ghost asks whether it is yours. Only then does it look, once a minute, for devices that join,
+ask new ones for their name, and try 20 common ports. It never signs in anywhere. Say no on public or office networks.
+
+**What it can't do:** Ghost isn't a virus scanner, and a device can lie about what it is, so "no signs of trouble" is not a guarantee.
+A No stops Ghost, not the device: unplug what you don't trust. Things on an old serial (RS-232) port don't announce themselves, so
+only the adapter is noticed. Your answers are in `devices.json`, next to the settings.
 
 ## Staying in control
 
@@ -248,12 +274,13 @@ On a Mac, Alt is the Option key.
 - `control.py`: screenshots, mouse, keyboard, opening apps, safety checks.
 - `files.py`: working with files, and the rules for what needs your OK.
 - `shell.py`: runs commands and checks battery, memory and disks.
+- `devices.py`, `netcheck.py`: notice new devices, judge them, and talk through their ports.
 - `model3d.py`: 3D designs, their preview, and the `.glb` and `.blend` files.
 - `speech.py`: Ghost's voice.
 - `reader.py`: reads text on the screen (OCR).
 - `voice.py`: the microphone, the wake phrase and speech to text.
 - `system/`: everything that differs between Windows, macOS and Linux.
-- `test_ghost.py`, `test_abilities.py`, `test_jarvis.py`, `test_quick_math.py`, `test_settings.py`: quick tests (`python -m unittest`).
+- `test_ghost.py`, `test_abilities.py`, `test_jarvis.py`, `test_quick_math.py`, `test_settings.py`, `test_devices.py`: quick tests (`python -m unittest`).
 - `test_desktop.py`: drives the whole app on a real desktop. Set `GHOST_DESKTOP=1` to run it; it
   uses the mouse and keyboard for a minute, so leave the computer alone meanwhile. GitHub runs both on all three systems.
 - `screen_draw.py`: the invisible overlay layer Ghost draws on.

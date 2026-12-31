@@ -187,7 +187,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_other_settings_leave_the_microphone_alone(self):
         ears = mock.Mock(running=False)  # turned off with the shortcut
-        app = NS(ears=ears, talk=None)
+        app = NS(ears=ears, talk=None, devices=mock.Mock())
         ghost.Ghost.use_settings(app, ["model"])
         ears.start.assert_not_called()
         settings.change("talk", "never")

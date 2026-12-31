@@ -265,6 +265,7 @@ class Panel:
     # -- More --
     def tab_more(self, page):
         self.choose(page, "Follow-ups", "remember", [(True, "Remember for 15 minutes"), (False, "Forget at once")])
+        self.choose(page, "New devices", "devices", [(True, "Check and ask me"), (False, "Ignore")])
         row = self.row(page, "Blender")
         self.button(row, "Save", self.save_blender, True, side="right")
         self.field(row).pack(side="left", fill="x", expand=True)

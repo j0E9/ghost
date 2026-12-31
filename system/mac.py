@@ -5,8 +5,10 @@ that starts it (Terminal, for example): Accessibility, Screen Recording and Micr
 """
 
 import io
+import json
 import os
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
@@ -21,6 +23,7 @@ import objc
 import Quartz
 from Foundation import NSData, NSMakeRect
 
+from . import usb
 from .ink import InkCanvas
 
 OS = "macOS"
@@ -508,6 +511,110 @@ def devices():
     out = subprocess.run(["system_profiler", "-detailLevel", "mini", "SPDisplaysDataType", "SPCameraDataType", "SPAudioDataType",
                           "SPUSBDataType", "SPBluetoothDataType"], capture_output=True, text=True, timeout=40).stdout
     return "\n".join(line.rstrip() for line in out.splitlines() if line.strip())[:6000]
+
+
+def _usb(tree):
+    """What is plugged in, from the registry of macOS (`ioreg -a`): a tree of devices, interfaces, disks and ports."""
+    found = {}
+
+    def inside(node):
+        for child in node.get("IORegistryEntryChildren", []):
+            if "idVendor" in child and "idProduct" in child:
+                look(child)  # plugged into this one
+            else:
+                yield child
+                yield from inside(child)
+
+    def look(node):
+        if node.get("bDeviceClass") == 9:  # a hub: what is plugged into it is what matters
+            for _ in inside(node):
+                pass
+            return
+        does, ports, disks = [], [], []
+        for part in inside(node):
+            if "bInterfaceClass" in part:
+                does.append(usb.ability(part["bInterfaceClass"], part.get("bInterfaceSubClass"), part.get("bInterfaceProtocol")))
+            if part.get("IOCalloutDevice"):
+                ports.append(part["IOCalloutDevice"])
+            if part.get("BSD Name", "").startswith("disk"):
+                disks.append(part["BSD Name"])
+        text = lambda *names: next((str(node[n]) for n in names if node.get(n)), "")
+        number, serial = f"{node['idVendor']:04x}:{node['idProduct']:04x}", text("USB Serial Number", "kUSBSerialNumberString")
+        if node.get("Built-In"):
+            return
+        key = f"usb:{number}:{serial}"
+        found[key] = usb.device(key, "USB", text("USB Product Name", "kUSBProductString"),
+                                text("USB Vendor Name", "kUSBVendorString"), does + ["serial"] * bool(ports), id=number,
+                                ports=sorted(set(ports)), nodes=sorted(set(disks)))
+    for top in tree if isinstance(tree, list) else [tree]:
+        look(top) if "idVendor" in top and "idProduct" in top else [None for _ in inside(top)]
+    return list(found.values())
+
+
+def _bluetooth(told):
+    """From `system_profiler -json SPBluetoothDataType`."""
+    found = []
+    for part in told.get("SPBluetoothDataType", []):
+        for name, about in ((n, a) for row in part.get("device_connected", []) for n, a in row.items()):
+            address = about.get("device_address", "").replace(":", "").lower()
+            kind = about.get("device_minorType", "").lower()
+            does = [d for word, d in (("keyboard", "keyboard"), ("mouse", "mouse"), ("trackpad", "mouse"), ("head", "sound"),
+                                      ("speaker", "sound"), ("phone", "phone")) if word in kind and kind != "headphone"]
+            if "headphone" in kind:
+                does = ["sound"]
+            if address:
+                found.append(usb.device("bluetooth:" + address, "Bluetooth", name, "", does, id=address))
+    return found
+
+
+_blue = [0.0, []]  # when it was asked last: that takes a second, so not every time
+
+
+def connected():
+    """Everything connected from outside: USB, Bluetooth and screens. See usb.device()."""
+    say = lambda *a: subprocess.run(a, capture_output=True, timeout=30, stdin=subprocess.DEVNULL).stdout
+    tree = say("ioreg", "-r", "-c", "IOUSBHostDevice", "-l", "-a")
+    found = _usb(plistlib.loads(tree)) if tree.strip() else []
+    if time.monotonic() - _blue[0] > 20 or not _blue[0]:
+        _blue[:] = time.monotonic(), _bluetooth(json.loads(say("system_profiler", "-json", "SPBluetoothDataType") or b"{}"))
+    found += _blue[1]
+    for screen in Quartz.CGGetOnlineDisplayList(16, None, None)[1] or ():
+        if not Quartz.CGDisplayIsBuiltin(screen):
+            number = "-".join(f"{part(screen):x}" for part in (
+                Quartz.CGDisplayVendorNumber, Quartz.CGDisplayModelNumber, Quartz.CGDisplaySerialNumber))
+            found.append(usb.device("screen:" + number, "a screen port", "External monitor", "", ["screen"], id=number))
+    return found
+
+
+def device_folders(device):
+    """Where the drives of this device are mounted."""
+    said = subprocess.run(["mount"], capture_output=True, text=True, timeout=10).stdout
+    return [where for what, where in re.findall(r"^/dev/(\S+) on (.+) \([^()]*\)$", said, re.M)
+            if any(re.fullmatch(rf"{re.escape(disk)}(?:s\d+)*", what) for disk in device["nodes"])]
+
+
+def _neighbours(route, table):
+    """From what `route -n get default` and `arp -an` print."""
+    router, card = re.search(r"gateway: (\d+(?:\.\d+){3})", route), re.search(r"interface: (\S+)", route)
+    if not router or not card:
+        return None
+    rows = re.findall(r"\((\d+(?:\.\d+){3})\) at ([0-9a-f:]+) on (\S+)", table)
+    return router[1], {ip: ":".join(b.zfill(2) for b in mac.split(":")) for ip, mac, on in rows if on == card[1]}
+
+
+def network():
+    """(address of the router, {address: hardware address} of what this computer has met), or None."""
+    say = lambda *a: subprocess.run(a, capture_output=True, text=True, timeout=10).stdout
+    return _neighbours(say("route", "-n", "get", "default"), say("arp", "-an"))
+
+
+def network_name():
+    return ""  # macOS tells this only to apps that may know where you are
+
+
+def scan(folder, check):
+    """macOS has no scanner that can be asked. It checks programs itself when they are opened."""
+    return None
 
 
 def blender():
