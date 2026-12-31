@@ -189,8 +189,9 @@ Ghost works on your real desktop, so watch it while it works.
 
 ## Download
 
-Ready-to-run apps for Windows, macOS and Linux are on the [Releases page](https://github.com/j0E9/ghost/releases),
-with how to start each one. You don't need Python for them. They are not signed, so your system warns you the first time.
+Installers for Windows, macOS and Linux are on the [Releases page](https://github.com/j0E9/ghost/releases):
+a setup program for Windows, a disk image for Macs, a `.deb` for Ubuntu and Debian, and an archive with an install script for other
+Linux systems. You don't need Python for them. They are not signed, so your system warns you the first time.
 Then right-click the logo to add your API key and to download the speech model.
 
 ## Setup from source
@@ -266,6 +267,7 @@ On a Mac, Alt is the Option key.
 - `ghost.py`: start here. Hotkeys, requests and drawing.
 - `launch.py`, `Ghost.spec`: the packaged app. `python -m PyInstaller Ghost.spec` builds it for the system you are on;
   pushing a tag such as `v0.1.0` makes GitHub build all of them and put them on the Releases page.
+- `installers/`: turns the packaged app into the installer for each system (`python installers/make.py`).
 - `dock.py`: the logo and the animated dock.
 - `settings.py`, `panel.py`: what you can change, and the panel for it.
 - `commands.py`: the built-in commands that need no AI.

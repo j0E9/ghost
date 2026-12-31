@@ -1,0 +1,2 @@
+installers/install.sh text eol=lf
+installers/try.sh text eol=lf
