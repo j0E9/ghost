@@ -23,6 +23,7 @@ DEFAULTS = {
     "remember": True,
     "blender": "",
     "name": "Ghost",  # what Ghost answers to: "Hey Ghost", "Ghost, ..."
+    "devices": True,  # tell the user about newly connected devices
     "awake": 60,      # seconds of quiet before Ghost stops listening without its name
 }
 # Every model here can use the computer; that is the reason for the list.

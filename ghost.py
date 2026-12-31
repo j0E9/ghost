@@ -39,12 +39,13 @@ from PIL import ImageTk
 
 import commands
 import control
+import devices
 import settings
 import pictures
 import timers
 from watcher import Watcher
 import system
-from agent import Agent
+from agent import Agent, study
 from control import Desktop, Stopped
 from dock import ASKING, BODY, DIM, TEXT, Dock, button
 from panel import Panel
@@ -146,6 +147,7 @@ class Task:
                 except Exception as e:
                     return self.post(self.app.finish, str(e)[:300])
             agent = Agent(self.app.make_client(), self.desktop, self)
+            agent.devices = self.devices
             agent.design = self.app.design if self.earlier else None  # so that "make it taller" works
             if WATCHING.search(self.request):  # "what just happened?" while watching a film together
                 agent.frames = self.app.watcher.recent()
@@ -179,6 +181,11 @@ class Task:
 
     def picture_size(self):
         return self.app.dock.px(440), self.app.dock.px(215)
+
+    @property
+    def devices(self):
+        """The devices.Watch, or None while the user has it turned off."""
+        return self.app.devices if self.app.devices.on else None
 
     def talk(self, on):
         self.app.talk = on
@@ -280,6 +287,7 @@ class Ghost(ScreenDraw):
         self.ears = self.dock.mic = Listener(
             lambda text, echo: self.q.put(("heard", (text, echo))), lambda *state: self.q.put(("ears", state)),
             lambda: self.speaker.speaking)
+        self.devices = devices.Watch(self.new_device)
         self.use_settings()
         self.watch_monitor = self.monitor
         self.watcher = Watcher(self.watch_area, control.grab)
@@ -458,7 +466,7 @@ class Ghost(ScreenDraw):
         self.speaker.quiet()
         self.stop_pointing(False)
         if not self.task:
-            if self.dock.kind == "note":  # done reading a long answer
+            if self.dock.kind in ("note", "question"):  # done reading a long answer
                 self.dock.rest()
             return
         self.task.stop.set()
@@ -609,6 +617,7 @@ class Ghost(ScreenDraw):
 
     def quit(self):
         self.watcher.end()
+        self.devices.end()
         self.speaker.quiet()
         self.ears.close()
         if self.task:
@@ -801,11 +810,13 @@ class Ghost(ScreenDraw):
         if not problem and settings.get("mic") and not self.ears.running:
             self.ears.start()
 
-    def use_settings(self, changed=("mic", "talk")):
+    def use_settings(self, changed=("mic", "talk", "devices")):
         """Bring what is already running in line with these settings. The others are looked up when needed."""
         voice.set_name(settings.get("name"))
         if "talk" in changed:
             self.talk = {"always": True, "never": False}.get(settings.get("talk"))
+        if "devices" in changed:
+            self.devices.start() if settings.get("devices") else self.devices.end()
         # Only when it was about the microphone: it may be off for now with the shortcut.
         if "mic" in changed and self.ears.running != settings.get("mic"):
             self.ears.start() if settings.get("mic") else self.ears.close()
@@ -836,6 +847,89 @@ class Ghost(ScreenDraw):
         # Typed: just let the app underneath come back to the front first.
         wait = 200 if not spoken else 600 if command and command.quick else 1800
         self.root.after(wait, lambda: self.task is task and task.thread.start())
+
+    # ---- new devices ----
+    def new_device(self, device):
+        """Called on the thread that watches the devices. The user decides on a card."""
+        study = devices.worth_study(device) and settings.sign_in() is not None
+        self.q.put(("call", lambda: self.ask_device(device, study)))
+
+    def ask_device(self, device, study):
+        """Ask when the user is free, or at once if it looks dangerous. No answer is not a yes."""
+        if not self.devices.on or not self.devices.present(device) or self.devices.memory.state(device) in ("yes", "no"):
+            return
+        danger = any(level == 2 for level, _ in device.get("trouble") or [])
+        watching = self.dock.kind == "rest" and self.dock.blocked and not danger  # a film or a game
+        if self.task or watching or self.dock.kind in ("question", "prompt", "settings", "listening", "pictures", "links"):
+            self.root.after(2000, lambda: self.ask_device(device, study))
+            return
+        question, detail = devices.card(device, study)
+        window = system.foreground()
+
+        def answer(yes):
+            self.root.after_cancel(timer)
+            if window:
+                system.focus(window)
+            try:
+                self.devices.answer(device, yes)
+            except OSError as e:
+                return self.flash(f"I couldn't save that: {e.strerror}", 6000)
+            self.device_answered(device, yes, study)
+        self.open_question(question, answer, spell_out(detail, most=16))
+        card = self.dock.content
+        # Left alone, it goes away. Ghost asks again when it needs the device or when it is connected again.
+        timer = self.root.after(120_000, lambda: self.dock.content is card and self.dock.rest())
+        if self.talk:
+            self.speaker.say(question)
+
+    def device_answered(self, device, yes, study):
+        name = devices.title(device)
+        if device["how"] == "your network":
+            return self.flash(f"I'll tell you when something new joins {name}" if yes else "Okay, I won't look at this network", 6000)
+        if not yes:
+            return self.flash(f"Okay, I won't use {name}. Say \"allow {name}\" if you change your mind", 6000)
+        can = devices.abilities(device)
+        self.flash(f"{name} is ready. " + ("Finding out how it works..." if study else f"I can {can[0]}" if can else ""), 7000)
+        if study:
+            threading.Thread(target=self.learn_device, args=(device,), daemon=True).start()
+        if device.get("folders"):
+            threading.Thread(target=self.scan_device, args=(device,), daemon=True).start()
+
+    def learn_device(self, device):
+        try:
+            text = study(self.make_client(), device)
+            self.devices.learned(device, text)
+            note = f"I looked up {devices.title(device)}. " + " ".join(text.split())[:350]
+        except Exception as e:
+            note = f"I couldn't look up {devices.title(device)}: {explain(e)}"
+        self.tell_later(note)
+
+    def scan_device(self, device):
+        def check():
+            if not self.devices.on or not self.devices.present(device):
+                raise Stopped()
+        try:
+            results = [system.scan(folder, check) for folder in device["folders"]]
+        except (Stopped, OSError):
+            return
+        if False in results:
+            self.tell_later(f"Danger: your virus scanner found something on {devices.title(device)}. Don't open anything on it. "
+                            "I removed nothing: open your security app to deal with it", True)
+        elif all(results):
+            self.tell_later(f"Your virus scanner found nothing on {devices.title(device)}")
+
+    def tell_later(self, note, urgent=False):
+        """Show it once Ghost is free. From any thread."""
+        def show():
+            if self.task or self.dock.kind not in ("rest", "note"):
+                self.root.after(2000, show)
+                return
+            self.flash(note, 60000 if urgent else 9000)
+            if urgent:
+                self.prioritize()
+                if self.talk is not False:
+                    self.speaker.say(note)
+        self.q.put(("call", show))
 
     # ---- animated drawing ----
     def start_drawing(self, items, place=(0, 0, 1, 1), done=None):

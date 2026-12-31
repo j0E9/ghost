@@ -3,6 +3,7 @@
 import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -11,6 +12,8 @@ import time
 import tkinter as tk
 import winreg
 from ctypes import wintypes
+
+from . import usb
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -472,6 +475,203 @@ foreach ($k in $kinds.Keys) {
   if ($names) { "$($kinds[$k]): $($names -join '; ')" } }
 $usb = Get-CimInstance Win32_DiskDrive | ? InterfaceType -eq 'USB' | Select-Object -Expand Model
 if ($usb) { "USB drives: $($usb -join '; ')" }""")
+
+
+_cfg = ctypes.WinDLL("cfgmgr32")
+_ENUM = "SYSTEM\\CurrentControlSet\\Enum\\"
+_KINDS = {"4d36e96b": "keyboard", "4d36e96f": "mouse", "4d36e967": "storage", "4d36e972": "network", "4d36e978": "serial",
+          "4d36e96c": "sound", "c166523c": "sound", "ca3e7ab9": "camera", "6bdd1fc6": "photos", "eec5ad98": "photos",
+          "4d36e96e": "screen", "1ed2bbf9": "printer", "4d36e979": "printer", "50dd5230": "smart card"}
+
+
+class _PropertyKey(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_byte * 16), ("number", wintypes.ULONG)]
+
+
+def _own_name(node):
+    """What the device itself says it is called. Windows often shows only "USB Input Device"."""
+    import uuid
+    found, kind = wintypes.DWORD(), wintypes.ULONG()
+    if _cfg.CM_Locate_DevNodeW(ctypes.byref(found), node, 0):
+        return ""
+    key = _PropertyKey((ctypes.c_byte * 16)(*(b - 256 if b > 127 else b for b in uuid.UUID(
+        "540b947e-8b40-45bc-a8a2-6a0b894cbda2").bytes_le)), 4)  # DEVPKEY_Device_BusReportedDeviceDesc
+    text = ctypes.create_unicode_buffer(256)
+    size = wintypes.ULONG(ctypes.sizeof(text))
+    failed = _cfg.CM_Get_DevNode_PropertyW(found, ctypes.byref(key), ctypes.byref(kind), text, ctypes.byref(size), 0)
+    return "" if failed else text.value
+
+
+def _nodes():
+    """[(id, its values in the registry)] of everything that is present now."""
+    size = wintypes.ULONG()
+    if _cfg.CM_Get_Device_ID_List_SizeW(ctypes.byref(size), None, 0x100):
+        raise OSError("Windows did not list its devices")
+    ids = ctypes.create_unicode_buffer(size.value + 1000)  # something may be plugged in just now
+    if _cfg.CM_Get_Device_ID_ListW(None, ids, len(ids), 0x100):
+        raise OSError("Windows did not list its devices")
+    found = []
+    for node in filter(None, ids[:].split("\0")):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _ENUM + node) as key:
+                values = {}
+                for name in ("ContainerID", "ClassGUID", "FriendlyName", "DeviceDesc", "Mfg", "CompatibleIDs"):
+                    try:
+                        values[name] = winreg.QueryValueEx(key, name)[0]
+                    except OSError:
+                        values[name] = ""
+        except OSError:
+            continue  # gone again
+        found.append((node, values))
+    return found
+
+
+def _parameter(node, name):
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _ENUM + node + "\\Device Parameters") as key:
+            return winreg.QueryValueEx(key, name)[0]
+    except OSError:
+        return None
+
+
+def _group(nodes, own_name=_own_name, parameter=_parameter):
+    """Put the parts Windows lists together into the things the user has connected."""
+    groups = {}
+    for node, values in nodes:
+        box = str(values["ContainerID"]).lower()
+        if box and "ffff-ffffffffffff" not in box:  # that one is the computer itself
+            groups.setdefault(box, []).append((node, values))
+    plain = lambda text: str(text or "").rpartition(";")[2].strip(" ()")
+    # Windows' own drivers call everything "Standard ..." or Microsoft: that is not who made it.
+    maker = lambda text: "" if re.match(r"\W*(?:standard|generic|compatible|microsoft|winusb)", plain(text), re.I) else plain(text)
+    found = []
+    for box, parts in groups.items():
+        buses = {node.split("\\")[0].upper() for node, _ in parts}
+        does = {_KINDS.get(str(v["ClassGUID"]).strip("{").lower()[:8]) for _, v in parts}
+        for _, v in parts:
+            does.update(usb.from_windows(c) for c in (v["CompatibleIDs"] or []))
+        ports = [p for node, _ in parts if (p := parameter(node, "PortName")) and re.fullmatch(r"COM\d+", str(p))]
+        if ports:
+            does.add("serial")
+        more = {"ports": ports, "nodes": [node for node, _ in parts]}
+        top = next((p for p in parts if re.match(r"USB\\VID_\w{4}&PID_\w{4}\\", p[0], re.I)), None)
+        blue = next((p for p in parts if re.match(r"BTH(?:ENUM|LE)\\Dev_", p[0], re.I)), None)
+        if top:
+            node, values = top
+            number = ":".join(re.search(r"VID_(\w{4})&PID_(\w{4})", node, re.I).groups()).lower()
+            serial = node.rsplit("\\", 1)[1]
+            name = own_name(node) or plain(values["FriendlyName"] or values["DeviceDesc"])
+            if "09" in "".join(re.findall(r"DevClass_(\w\w)", " ".join(values["CompatibleIDs"] or []))) and len(parts) == 1:
+                continue  # a hub: what is plugged into it is what matters
+            found.append(usb.device(f"usb:{number}:{'' if '&' in serial else serial}", "USB", name,
+                                    maker(values["Mfg"]), does, id=number, **more))
+        elif blue:
+            services = " ".join(node.lower() for node, _ in parts)
+            for service, kind in (("{0000110b", "sound"), ("{0000111e", "sound"), ("{0000111f", "phone")):
+                if service in services:
+                    does.add(kind)
+            address = re.search(r"Dev_(\w{12})", blue[0], re.I)[1].lower()
+            found.append(usb.device("bluetooth:" + address, "Bluetooth", plain(blue[1]["FriendlyName"]), "",
+                                    does, id=address, **more))
+        elif "DISPLAY" in buses:
+            node, values = next(p for p in parts if p[0].upper().startswith("DISPLAY\\"))
+            told = usb.monitor(bytes(parameter(node, "EDID") or b""))
+            if told:
+                found.append(usb.device("screen:" + told[1], "a screen port", told[0], "", does, id=told[1], **more))
+        elif "SWD" in buses and "printer" in does:
+            name = next((plain(v["FriendlyName"]) for n, v in parts if v["FriendlyName"]), "")
+            if name and not re.search(r"Microsoft|OneNote|^Fax$|PDF|XPS", name):
+                found.append(usb.device("printer:" + name.lower(), "the network", name, "", ["printer"], **more))
+        elif buses & {"USB", "USBSTOR", "SCSI", "SD", "PCI", "THUNDERBOLT"}:  # card readers, docks, fast drives
+            node, values = parts[0]
+            name = next((plain(v["FriendlyName"]) for _, v in parts if v["FriendlyName"]), "") or plain(values["DeviceDesc"])
+            found.append(usb.device("other:" + node.rsplit("\\", 1)[0].lower() + ":" + name.lower(), "a port", name,
+                                    maker(values["Mfg"]), does, **more))
+    return found
+
+
+def connected():
+    """Everything connected from outside: USB, Bluetooth (paired), screens, printers and docks. See usb.device()."""
+    return _group(_nodes())
+
+
+def device_folders(device):
+    """Where the drives of this device are, such as ["E:\\"]. Takes a second or two."""
+    # Device ids come from the device itself, so they never become part of the command.
+    said = _ask_powershell("""
+$rows = foreach ($d in Get-CimInstance Win32_DiskDrive) {
+  foreach ($p in Get-CimAssociatedInstance $d -ResultClassName Win32_DiskPartition) {
+    foreach ($l in Get-CimAssociatedInstance $p -ResultClassName Win32_LogicalDisk) {
+      [pscustomobject]@{node=$d.PNPDeviceID; letter=$l.DeviceID} } } }
+ConvertTo-Json -Compress @($rows)""")
+    nodes = {n.lower() for n in device["nodes"]}
+    try:
+        rows = json.loads(said or "[]")
+    except ValueError:
+        return []
+    return [r["letter"] + "\\" for r in rows if r and str(r.get("node")).lower() in nodes]
+
+
+class _Route(ctypes.Structure):
+    _fields_ = [(n, wintypes.DWORD) for n in ("dest", "mask", "policy", "hop", "index", "type", "proto", "age", "nextas",
+                                              "m1", "m2", "m3", "m4", "m5")]
+
+
+class _Neighbour(ctypes.Structure):
+    _fields_ = [("index", wintypes.DWORD), ("length", wintypes.DWORD), ("mac", ctypes.c_ubyte * 8),
+                ("ip", wintypes.DWORD), ("type", wintypes.DWORD)]
+
+
+def network():
+    """(address of the router, {address: hardware address} of what this computer has met), or None."""
+    helper = ctypes.WinDLL("iphlpapi")
+    address = lambda n: ".".join(str(b) for b in n.to_bytes(4, "little"))
+    route = _Route()
+    if helper.GetBestRoute(0x08080808, 0, ctypes.byref(route)) or not route.hop:
+        return None
+    size = wintypes.ULONG()
+    helper.GetIpNetTable(None, ctypes.byref(size), False)
+    for _ in range(3):  # it can grow in between
+        table = ctypes.create_string_buffer(size.value + 16)
+        size.value = len(table)
+        if not helper.GetIpNetTable(table, ctypes.byref(size), False):
+            break
+    else:
+        return None
+    count = wintypes.DWORD.from_buffer_copy(table).value
+    rows = (_Neighbour * count).from_buffer_copy(table, 4)
+    return address(route.hop), {address(r.ip): ":".join(f"{b:02x}" for b in r.mac[:6])
+                                for r in rows if r.index == route.index and r.length == 6 and r.type in (3, 4)}
+
+
+def network_name():
+    return _ask_powershell("(Get-NetConnectionProfile | ? IPv4Connectivity -eq 'Internet' | Select-Object -First 1).Name")
+
+
+def scan(folder, check):
+    """Let the virus scanner of this computer look at a folder. True: clean, False: it found something, None: no answer.
+    It only reports: nothing is removed."""
+    program = os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "Windows Defender", "MpCmdRun.exe")
+    if not os.path.isfile(program):
+        return None
+    work = subprocess.Popen([program, "-Scan", "-ScanType", "3", "-File", folder, "-DisableRemediation"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **QUIET)
+    end = time.monotonic() + 1800
+    try:
+        while True:
+            try:
+                said = work.communicate(timeout=1)[0].decode("utf-8", "replace").lower()
+                break
+            except subprocess.TimeoutExpired:
+                check()
+                if time.monotonic() > end:
+                    return None
+    finally:
+        if work.poll() is None:
+            work.kill()
+    if work.returncode == 2 and "threat" in said:
+        return False
+    return True if work.returncode == 0 else None
 
 
 def blender():

@@ -21,6 +21,7 @@ from Xlib import XK, X, Xatom, display, error
 from Xlib.ext import res, shape, xtest
 from Xlib.protocol import event as xevent
 
+from . import usb
 from .ink import InkCanvas
 
 OS = "Linux"
@@ -594,6 +595,125 @@ def devices():
                 rows.append(f"{name}:\n{said.strip()}")
     cameras = [f"/dev/{n}" for n in sorted(os.listdir("/dev")) if n.startswith("video")]
     return "\n".join(rows + (["Cameras: " + ", ".join(cameras)] if cameras else []))[:6000]
+
+
+def _read(*parts):
+    try:
+        with open(os.path.join(*parts), "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def _text(*parts):
+    return _read(*parts).decode("utf-8", "replace").strip()
+
+
+def _usb(root="/sys/bus/usb/devices"):
+    """What is plugged in, from the files the kernel keeps about it."""
+    found = []
+    for port in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        place = os.path.join(root, port)
+        maker, model = _text(place, "idVendor"), _text(place, "idProduct")
+        if not re.fullmatch(r"[\d.]+-[\d.]+", port) or not maker or _text(place, "bDeviceClass") == "09":
+            continue  # an interface, or a hub
+        does, ports, disks = [], [], []
+        for part in os.listdir(place):
+            if not part.startswith(port + ":"):
+                continue
+            numbers = [_text(place, part, "bInterface" + n) for n in ("Class", "SubClass", "Protocol")]
+            if all(numbers):
+                does.append(usb.ability(*(int(n, 16) for n in numbers)))
+            for folder, inside, _ in os.walk(os.path.join(place, part)):
+                ports += ["/dev/" + n for n in inside if re.fullmatch(r"tty(?:USB|ACM)\d+", n)]
+                if os.path.basename(folder) == "block":
+                    disks += inside
+        if ports:
+            does.append("serial")
+        found.append(usb.device(f"usb:{maker}:{model}:{_text(place, 'serial')}", "USB", _text(place, "product"),
+                                _text(place, "manufacturer"), does, id=f"{maker}:{model}",
+                                ports=sorted(set(ports)), nodes=sorted(set(disks))))
+    return found
+
+
+def _bluetooth():
+    if not shutil.which("bluetoothctl") or not os.path.isdir("/sys/class/bluetooth") or not os.listdir("/sys/class/bluetooth"):
+        return []
+
+    def say(*a):
+        try:
+            return subprocess.run(["bluetoothctl", *a], capture_output=True, text=True, timeout=5,
+                                  stdin=subprocess.DEVNULL).stdout
+        except subprocess.TimeoutExpired:
+            return ""
+    found = []
+    for address, name in re.findall(r"^Device ([0-9A-F:]{17}) (.*)$", say("devices"), re.M):
+        about = say("info", address)
+        if "Paired: yes" not in about:
+            continue  # only passing by
+        icon = "".join(re.findall(r"Icon: (\S+)", about))
+        does = [kind for word, kind in (("keyboard", "keyboard"), ("mouse", "mouse"), ("audio", "sound"), ("phone", "phone"),
+                                        ("printer", "printer"), ("gaming", "controls")) if word in icon]
+        plain = address.replace(":", "").lower()
+        found.append(usb.device("bluetooth:" + plain, "Bluetooth", name, "", does, id=plain))
+    return found
+
+
+def _screens(root="/sys/class/drm"):
+    found = []
+    for port in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if re.search(r"-(?:eDP|LVDS|DSI)-", port):
+            continue  # built in
+        told = usb.monitor(_read(root, port, "edid"))
+        if told and _text(root, port, "status") == "connected":
+            found.append(usb.device("screen:" + told[1], "a screen port", told[0], "", ["screen"], id=told[1]))
+    return found
+
+
+def connected():
+    """Everything connected from outside: USB, Bluetooth (paired) and screens. See usb.device()."""
+    return _usb() + _bluetooth() + _screens()
+
+
+def device_folders(device):
+    """Where the drives of this device are mounted."""
+    places = []
+    for line in _text("/proc/mounts").splitlines():
+        what, where = line.split()[:2]
+        if any(re.fullmatch(rf"/dev/{re.escape(disk)}p?\d*", what) for disk in device["nodes"]):
+            places.append(re.sub(r"\\(\d{3})", lambda m: chr(int(m[1], 8)), where))
+    return places
+
+
+def _neighbours(routes, table):
+    """From the kernel's own tables, /proc/net/route and /proc/net/arp."""
+    address = lambda n: ".".join(str(b) for b in int(n, 16).to_bytes(4, "little"))
+    for row in map(str.split, routes.splitlines()[1:]):
+        if len(row) > 3 and row[1] == "00000000" and int(row[3], 16) & 2:
+            card, router = row[0], address(row[2])
+            break
+    else:
+        return None
+    rows = [r for r in map(str.split, table.splitlines()[1:]) if len(r) > 5]
+    return router, {r[0]: r[3].lower() for r in rows if r[5] == card and int(r[2], 16) & 2}
+
+
+def network():
+    """(address of the router, {address: hardware address} of what this computer has met), or None."""
+    return _neighbours(_text("/proc/net/route"), _text("/proc/net/arp"))
+
+
+def network_name():
+    if not shutil.which("nmcli"):
+        return ""
+    said = subprocess.run(["nmcli", "-t", "-f", "TYPE,NAME", "connection", "show", "--active"], capture_output=True,
+                          text=True, timeout=10).stdout
+    return next((row.partition(":")[2] for row in said.splitlines() if "wireless" in row or "ethernet" in row), "")
+
+
+def scan(folder, check):
+    """No virus scanner that every Linux has."""
+    return None
 
 
 def blender():
