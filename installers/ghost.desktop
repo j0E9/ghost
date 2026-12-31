@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ghost
+Comment=An AI assistant that lives on your desktop
+Exec=ghost-assistant
+Icon=ghost-assistant
+Terminal=false
+Categories=Utility;

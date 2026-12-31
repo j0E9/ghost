@@ -19,6 +19,8 @@ def settle_in():
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.kernel32.SetDllDirectoryW(None)
+        # Held until Ghost ends: tells the installer that it is running (AppMutex in installers/windows.iss).
+        ctypes.windll.kernel32.CreateMutexW(None, False, "GhostAssistantRunning")
     elif sys.platform.startswith("linux"):  # or they would load Ghost's libraries instead of their own
         before = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
         os.environ.pop("LD_LIBRARY_PATH", None)

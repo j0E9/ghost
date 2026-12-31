@@ -6,7 +6,7 @@ on:
     tags: ["v*"]
     branches: ["feature/build*"]
   pull_request:
-    paths: [Ghost.spec, launch.py, requirements.txt, .github/workflows/build.yml]
+    paths: [Ghost.spec, launch.py, "installers/**", requirements.txt, .github/workflows/build.yml]
   workflow_dispatch:
 
 permissions:
@@ -21,10 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: Windows-x64, os: windows-latest, file: Ghost-Windows-x64.zip}
-          - {name: macOS-AppleSilicon, os: macos-15, file: Ghost-macOS-AppleSilicon.dmg}
-          - {name: macOS-Intel, os: macos-15-intel, file: Ghost-macOS-Intel.dmg}
-          - {name: Linux-x64, os: ubuntu-22.04, file: Ghost-Linux-x64.tar.gz}  # an old one, so that it runs on newer ones too
+          - {name: Windows-x64, os: windows-latest}
+          - {name: macOS-AppleSilicon, os: macos-15}
+          - {name: macOS-Intel, os: macos-15-intel}
+          - {name: Linux-x64, os: ubuntu-22.04}  # an old one, so that it runs on newer ones too
     defaults:
       run:
         shell: bash
@@ -42,34 +42,26 @@ jobs:
         timeout-minutes: 10
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q xvfb openbox dbus-x11 tesseract-ocr libportaudio2 espeak-ng fonts-dejavu-core
+          sudo apt-get install -y -q xvfb openbox dbus-x11 tesseract-ocr libportaudio2 espeak-ng fonts-dejavu-core desktop-file-utils
       - run: python -m pip install -q -r requirements.txt pyinstaller
       - name: Pack
         run: python -m PyInstaller --noconfirm --log-level WARN Ghost.spec
-      - name: Try the packed app
-        timeout-minutes: 4
-        run: |
-          case "$RUNNER_OS" in
-            Windows) dist/Ghost/Ghost.exe --check check.txt && ok=1 ;;
-            macOS) codesign --verify --deep dist/Ghost.app && dist/Ghost.app/Contents/MacOS/Ghost --check check.txt && ok=1 ;;
-            Linux) xvfb-run -a -s "-screen 0 1600x900x24" dbus-run-session bash -c 'openbox & sleep 2; dist/Ghost/Ghost --check check.txt' && ok=1 ;;
-          esac
-          cat check.txt
-          test "$ok" = 1
-      - name: Wrap up
-        run: |
-          case "$RUNNER_OS" in
-            Windows) (cd dist && 7z a -bd -mx=7 "../${{ matrix.file }}" Ghost) ;;
-            macOS)
-              mkdir disk && mv dist/Ghost.app disk/ && ln -s /Applications disk/Applications
-              hdiutil create -volname Ghost -srcfolder disk -format UDZO "${{ matrix.file }}" ;;
-            Linux) tar -czf "${{ matrix.file }}" -C dist Ghost ;;
-          esac
-          ls -lh "${{ matrix.file }}"
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        run: test -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" || choco install innosetup -y --no-progress
+      - name: Make the installer
+        run: python installers/make.py
+      - name: Install it, try it and remove it
+        timeout-minutes: 10
+        run: bash installers/try.sh
+      - name: Also without installing
+        if: runner.os == 'Windows'
+        run: cd dist && 7z a -bd -mx=7 ../Ghost-Windows-x64.zip Ghost
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: ${{ matrix.file }}
+          path: Ghost-*.*
           if-no-files-found: error
           retention-days: 7
 
